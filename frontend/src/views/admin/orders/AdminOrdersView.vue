@@ -1,5 +1,6 @@
 <template>
-  <AppLayout>
+  <AppLayout :switch-locked="showDetailDialog || showRefundDialog || refundSubmitting">
+    <ViewChoice v-if="modern" v-model="tableMode" />
     <div class="space-y-4">
       <!-- Filters -->
       <div class="card p-4">
@@ -19,7 +20,8 @@
       </div>
 
       <!-- Table -->
-      <OrderTable :orders="orders" :loading="ordersLoading" show-user>
+      <RecordBrowser v-if="modern && !tableMode" :items="orders" :loading="ordersLoading" @view-order="showOrderDetail" />
+      <OrderTable v-else :orders="orders" :loading="ordersLoading" show-user>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button @click="showOrderDetail(row)" class="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-dark-600">
@@ -116,6 +118,8 @@
 </template>
 
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -143,6 +147,10 @@ interface AuditLog {
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const { enabled: modern } = useWhaleConsole()
+const ViewChoice = defineAsyncComponent(() => import('@/features/whale-console/ViewChoice.vue'))
+const RecordBrowser = defineAsyncComponent(() => import('@/features/whale-console/RecordBrowser.vue'))
+const tableMode = ref(false)
 
 const ordersLoading = ref(false)
 const orders = ref<PaymentOrder[]>([])

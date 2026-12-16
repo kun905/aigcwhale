@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { createConsoleMode } from '@/features/whale-console/useWhaleConsole'
 
 // Mock authAPI
 const mockLogin = vi.fn()
@@ -61,6 +62,64 @@ describe('useAuthStore', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  describe('administrator console opt-in', () => {
+    it('waits for a server-confirmed role even with a cached admin preference', async () => {
+      const store = useAuthStore()
+      const ui = createConsoleMode(store)
+      localStorage.setItem('auth_token', 'test-session')
+      localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
+      localStorage.setItem('aiwhale.console.v1.admin.2', 'modern')
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: fakeAdminUser.id } })
+      store.checkAuth()
+      expect(ui.allowed.value).toBe(false)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.user?.role).toBe('user')
+      ui.toggle()
+      expect(ui.enabled.value).toBe(false)
+    })
+
+    it('defaults to classic, persists by admin, and loses access on role change', async () => {
+      const store = useAuthStore()
+      const ui = createConsoleMode(store)
+      const signIn = async (id: number) => {
+        mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: { ...fakeAdminUser, id } })
+        await store.login({ email: fakeAdminUser.email, password: 'fixture' })
+      }
+      await signIn(2)
+      expect(ui.allowed.value).toBe(true)
+      expect(ui.enabled.value).toBe(false)
+      ui.toggle()
+      expect(ui.enabled.value).toBe(true)
+      await store.logout()
+      expect(ui.enabled.value).toBe(false)
+      await signIn(3)
+      expect(ui.enabled.value).toBe(false)
+      await signIn(2)
+      expect(ui.enabled.value).toBe(true)
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 2 } })
+      await store.refreshUser()
+      expect(ui.allowed.value).toBe(false)
+      expect(ui.enabled.value).toBe(false)
+    })
+
+    it('discards a delayed profile from the previous login', async () => {
+      const store = useAuthStore()
+      mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: fakeAdminUser })
+      await store.login({ email: fakeAdminUser.email, password: 'fixture' })
+      let finish!: (result: { data: typeof fakeAdminUser }) => void
+      mockGetCurrentUser.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      const pending = store.refreshUser()
+      await store.logout()
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'fixture' })
+      finish({ data: fakeAdminUser })
+      await expect(pending).rejects.toThrow('Account changed')
+      expect(store.user?.id).toBe(fakeUser.id)
+      expect(store.confirmedAdminId).toBeNull()
+    })
   })
 
   // --- login ---

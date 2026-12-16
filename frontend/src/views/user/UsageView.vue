@@ -1,14 +1,26 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <UsageOverview
+        v-if="modern"
+        :stats="usageStats" :models="requestedModelStats" :groups="groupStats" :trend="trendData"
+        :loading="chartsLoading || endpointStatsLoading" :models-loading="modelStatsLoading"
+      >
+        <DateRangePicker v-model:start-date="startDate" v-model:end-date="endDate" @change="onDateRangeChange" />
+        <div class="w-32"><Select v-model="granularity" :options="granularityOptions" @change="loadChartData" /></div>
+        <div class="wh-key-select"><Select v-model="filters.api_key_id" :options="apiKeyOptions" @change="applyFilters" /></div>
+      </UsageOverview>
+      <UsageStatsCards v-else-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
 
       <p v-else class="card p-4 text-sm text-gray-500" role="status">
         {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
       </p>
 
-      <div class="space-y-4">
-        <div class="card p-4">
+      <button v-if="modern" type="button" class="wh-text-link" :aria-expanded="moreCharts" @click="moreCharts = !moreCharts">
+        <Icon :name="moreCharts ? 'chevronUp' : 'chevronDown'" size="sm" />{{ t('whale.moreCharts') }}
+      </button>
+      <div v-if="!modern || moreCharts" class="space-y-4">
+        <div v-if="!modern" class="card p-4">
           <div class="flex flex-wrap items-center gap-4">
             <div class="flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.timeRange') }}:</span>
@@ -71,7 +83,7 @@
         </div>
       </div>
 
-      <div class="card p-6">
+      <div class="card p-6" :class="{ 'wh-usage-filters': modern }">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div v-if="activeTab === 'errors'" class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
@@ -100,7 +112,7 @@
             </div>
           </div>
           <div v-else class="flex flex-1 flex-wrap items-end gap-4">
-            <div class="w-full sm:w-auto sm:min-w-[220px]">
+            <div v-if="!modern" class="w-full sm:w-auto sm:min-w-[220px]">
               <label class="input-label">{{ t('usage.apiKeyFilter') }}</label>
               <Select v-model="filters.api_key_id" :options="apiKeyOptions" @change="applyFilters" />
             </div>
@@ -224,7 +236,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
@@ -262,6 +276,10 @@ import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const { enabled: modern } = useWhaleConsole()
+const UsageOverview = defineAsyncComponent(() => import('@/features/whale-console/UsageOverview.vue'))
+const moreCharts = ref(false)
+const route = useRoute()
 
 type DistributionMetric = 'tokens' | 'actual_cost'
 type EndpointSource = 'inbound' | 'upstream' | 'path'
@@ -932,7 +950,20 @@ const switchToErrors = () => {
   if (errorRows.value.length === 0) void loadErrors()
 }
 
+function applyKeyLink() {
+  const raw = route?.query?.api_key_id
+  if (typeof raw !== 'string' || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw))) return
+  filters.value.api_key_id = Number(raw)
+  const end = new Date()
+  const start = new Date(end)
+  start.setDate(start.getDate() - (route?.query.days === '30' ? 29 : 6))
+  startDate.value = filters.value.start_date = formatLocalDate(start)
+  endDate.value = filters.value.end_date = formatLocalDate(end)
+  granularity.value = 'day'
+}
+
 onMounted(() => {
+  applyKeyLink()
   loadSavedColumns()
   loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)

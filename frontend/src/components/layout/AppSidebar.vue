@@ -1,6 +1,7 @@
 <template>
   <aside
     class="sidebar"
+    :inert="enabled && !mobileOpen"
     :class="[
       sidebarCollapsed ? 'w-[72px]' : 'w-64',
       { '-translate-x-full lg:translate-x-0': !mobileOpen }
@@ -8,6 +9,9 @@
   >
     <!-- Logo/Brand -->
     <div class="sidebar-header" :class="{ 'sidebar-header-collapsed': sidebarCollapsed }">
+      <button v-if="enabled" type="button" class="wh-icon wh-close-menu" :aria-label="t('whale.closeMenu')" @click="closeMobile">
+        <Icon name="x" size="md" />
+      </button>
       <!-- Custom Logo or Default Logo -->
       <router-link
         :to="homePath"
@@ -165,6 +169,7 @@
 
       <!-- Collapse Button -->
       <button
+        v-if="!enabled"
         @click="toggleSidebar"
         class="sidebar-link w-full"
         :class="{ 'sidebar-link-collapsed': sidebarCollapsed }"
@@ -181,7 +186,8 @@
   <transition name="fade">
     <div
       v-if="mobileOpen"
-      class="fixed inset-0 z-30 bg-black/50 lg:hidden"
+      class="fixed inset-0 z-30 bg-black/50"
+      :class="enabled ? 'wh-drawer-backdrop' : 'lg:hidden'"
       @click="closeMobile"
     ></div>
   </transition>
@@ -190,6 +196,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
@@ -246,7 +253,8 @@ const onboardingStore = useOnboardingStore()
 const adminSettingsStore = useAdminSettingsStore()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
 
-const sidebarCollapsed = computed(() => appStore.sidebarCollapsed)
+const { enabled } = useWhaleConsole()
+const sidebarCollapsed = computed(() => !enabled.value && appStore.sidebarCollapsed)
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 const sidebarNavRef = ref<HTMLElement | null>(null)
@@ -879,6 +887,7 @@ function toggleTheme() {
 function closeMobile() {
   appStore.setMobileOpen(false)
 }
+defineExpose({ toggleTheme })
 
 function handleMenuItemClick(itemPath: string) {
   if (mobileOpen.value) {

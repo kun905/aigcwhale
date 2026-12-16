@@ -78,6 +78,9 @@ export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
   const user = ref<User | null>(null)
+  // Cached profile data may be stale. Only a server-confirmed role can opt in.
+  const confirmedAdminId = ref<number | null>(null)
+  let sessionRevision = 0
   const token = ref<string | null>(null)
   const refreshTokenValue = ref<string | null>(null)
   const tokenExpiresAt = ref<number | null>(null) // 过期时间戳（毫秒）
@@ -107,6 +110,8 @@ export const useAuthStore = defineStore('auth', () => {
    * Also starts auto-refresh and immediately fetches latest user data
    */
   function checkAuth(): void {
+    sessionRevision++
+    confirmedAdminId.value = null
     const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
     const savedUser = localStorage.getItem(AUTH_USER_KEY)
     const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
@@ -297,6 +302,7 @@ export const useAuthStore = defineStore('auth', () => {
    * Internal helper function
    */
   function setAuthFromResponse(response: AuthResponse): void {
+    sessionRevision++
     // Store token and user
     token.value = response.access_token
 
@@ -312,6 +318,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     const { run_mode: _run_mode, ...userData } = response.user
     user.value = userData
+    confirmedAdminId.value = userData.role === 'admin' ? userData.id : null
 
     // Persist to localStorage
     localStorage.setItem(AUTH_TOKEN_KEY, response.access_token)
@@ -355,6 +362,8 @@ export const useAuthStore = defineStore('auth', () => {
    * @param newToken - 后端签发的 JWT access token
    */
   async function setToken(newToken: string): Promise<User> {
+    const revision = ++sessionRevision
+    confirmedAdminId.value = null
     // Clear any previous state first (avoid mixing sessions)
     // Note: Don't clear localStorage here as OAuth callback may have set refresh_token
     stopAutoRefresh()
@@ -389,7 +398,9 @@ export const useAuthStore = defineStore('auth', () => {
       clearPendingAuthSession()
       return userData
     } catch (error) {
-      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      if (revision === sessionRevision) {
+        clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      }
       throw error
     }
   }
@@ -437,13 +448,18 @@ export const useAuthStore = defineStore('auth', () => {
       throw new Error('Not authenticated')
     }
 
+    const revision = sessionRevision
     try {
       const response = await authAPI.getCurrentUser()
+      if (revision !== sessionRevision) {
+        throw new Error('Account changed while refreshing the user')
+      }
       if (response.data.run_mode) {
         runMode.value = response.data.run_mode
       }
       const { run_mode: _run_mode, ...userData } = response.data
       user.value = userData
+      confirmedAdminId.value = userData.role === 'admin' ? userData.id : null
 
       // Update localStorage
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
@@ -451,7 +467,7 @@ export const useAuthStore = defineStore('auth', () => {
       return userData
     } catch (error) {
       // If refresh fails with 401, clear auth state
-      if ((error as { status?: number }).status === 401) {
+      if (revision === sessionRevision && (error as { status?: number }).status === 401) {
         clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
       }
       throw error
@@ -463,6 +479,8 @@ export const useAuthStore = defineStore('auth', () => {
    * Internal helper function
    */
   function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
+    sessionRevision++
+    confirmedAdminId.value = null
     // Stop auto-refresh
     stopAutoRefresh()
     // Stop token refresh
@@ -491,6 +509,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     // State
     user,
+    confirmedAdminId: readonly(confirmedAdminId),
     token,
     runMode: readonly(runMode),
     pendingAuthSession: readonly(pendingAuthSession),
