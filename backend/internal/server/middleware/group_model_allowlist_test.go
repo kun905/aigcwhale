@@ -500,3 +500,24 @@ func TestGroupModelAllowlistDuplicateIdenticalModelsAllowed(t *testing.T) {
 		t.Fatalf("expected handler to run once, got %v", *calls)
 	}
 }
+
+func TestUnavailableLunaStopsBeforeForwarding(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		key := allowlistAPIKey(enabled, "*")
+		key.Group.Platform = service.PlatformOpenAI
+		router, calls := newGroupModelAllowlistTestRouter(key, "/v1")
+		for _, path := range []string{"/v1/responses", "/v1/chat/completions", "/v1/messages"} {
+			for _, body := range []string{`{"model":"gpt-6-luna"}`, `{"model":"openai/gpt-5.6-luna-max"}`, `{"model":"gpt-6-sol","model":"gpt-6-luna"}`} {
+				if got := doJSON(t, router, http.MethodPost, path, body); got.Code != http.StatusNotFound {
+					t.Fatalf("expected local 404 at %s, got %d", path, got.Code)
+				}
+			}
+		}
+		if len(*calls) != 0 {
+			t.Fatal("unavailable model reached handler")
+		}
+		if got := doJSON(t, router, http.MethodPost, "/v1/responses", `{"model":"gpt-6.3-astra","input":"gpt-6-luna"}`); got.Code != http.StatusOK || len(*calls) != 1 {
+			t.Fatal("unrelated model blocked")
+		}
+	}
+}

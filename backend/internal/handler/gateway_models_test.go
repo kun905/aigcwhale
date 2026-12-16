@@ -1716,7 +1716,7 @@ func TestGatewayModels_GPT6SolLunaDiscoveryRespectsGroupAndAccountRestrictions(t
 		restricted bool
 		want       []string
 	}{
-		{"selected and ordered", []string{"gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol"}, false, []string{"gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol"}},
+		{"selected and ordered", []string{"gpt-6.1-sol", "gpt-6-luna", "gpt-6-sol"}, false, []string{"gpt-6.1-sol", "gpt-6-sol"}},
 		{"group excludes new models", []string{"gpt-5.6-sol"}, false, []string{"gpt-5.6-sol"}},
 		{"account restricts new models", []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol"}, true, []string{"gpt-5.6-sol"}},
 	} {
@@ -1966,5 +1966,12 @@ func TestGatewayModels_CompositeCodexRouteLookupErrorKeepsFallback(t *testing.T)
 				require.Len(t, manifest.Models, 1)
 			}
 		})
+	}
+}
+
+func TestUnavailableLunaWebSocketCandidates(t *testing.T) {
+	for _, group := range []*service.Group{nil, {Platform: service.PlatformOpenAI}, {Platform: service.PlatformOpenAI, ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"*"}}}} {
+		require.Equal(t, "gpt-6-luna", blockedModelAllowlistCandidate(group, []string{"gpt-6-sol", "gpt-6-luna"}))
+		require.Empty(t, blockedModelAllowlistCandidate(group, []string{"gpt-6.3-astra"}))
 	}
 }

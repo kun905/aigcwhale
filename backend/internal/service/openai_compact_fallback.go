@@ -57,7 +57,7 @@ func (s *OpenAIGatewayService) resolveOpenAICompactFallbackModel(account *Accoun
 	if account != nil {
 		if mapped, matched := account.ResolveCompactMappedModel(requestedModel); matched {
 			if mapped = strings.TrimSpace(mapped); mapped != "" {
-				if isRetiredOpenAISubscriptionModel(account, mapped) {
+				if IsUnavailableLunaModel(mapped) || isRetiredOpenAISubscriptionModel(account, mapped) {
 					return ""
 				}
 				return mapped
@@ -72,7 +72,7 @@ func (s *OpenAIGatewayService) resolveOpenAICompactFallbackModel(account *Accoun
 		return ""
 	}
 	resolved := strings.TrimSpace(resolveOpenAIAccountUpstreamModelForRequest(account, fallback, false))
-	if isRetiredOpenAISubscriptionModel(account, resolved) {
+	if IsUnavailableLunaModel(resolved) || isRetiredOpenAISubscriptionModel(account, resolved) {
 		return ""
 	}
 	return resolved

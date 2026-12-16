@@ -2860,7 +2860,10 @@ func (h *AccountHandler) respondAvailableModels(c *gin.Context, account *service
 
 		// Return mapped models
 		var models []openai.Model
-		for requestedModel := range mapping {
+		for requestedModel, target := range mapping {
+			if service.IsUnavailableLunaModel(requestedModel) || service.IsUnavailableLunaModel(target) {
+				continue
+			}
 			var found bool
 			for _, dm := range openai.DefaultModels {
 				if dm.ID == requestedModel {

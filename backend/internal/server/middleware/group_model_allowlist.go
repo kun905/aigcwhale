@@ -18,7 +18,7 @@ import (
 // 保证校验发生在合成路由改写与调度之前，且只看客户端书写的公开模型名。
 //
 // 行为：
-//   - 快速路径：未绑定分组或白名单未开启时直接放行，不读请求体。
+//   - OpenAI 兼容分组还需拦截本站下线的型号。其他平台未启用白名单时不预读。
 //   - Responses WebSocket 入口跳过（首帧与后续 turn 由 ResponsesWebSocket 逐帧
 //     校验）；Grok Realtime 的升级请求模型固定在查询参数里，仍走中间件校验，
 //     其他路由伪造 Upgrade 头不得绕过校验。
@@ -31,7 +31,13 @@ import (
 func GroupModelAllowlist() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, ok := GetAPIKeyFromContext(c)
-		if !ok || apiKey == nil || apiKey.Group == nil || !apiKey.Group.ModelAllowlistEnabled() {
+		if !ok || apiKey == nil || apiKey.Group == nil {
+			c.Next()
+			return
+		}
+		platform := apiKey.Group.Platform
+		if !apiKey.Group.ModelAllowlistEnabled() && platform != service.PlatformOpenAI &&
+			platform != service.PlatformOpenCodeGo && platform != service.PlatformComposite {
 			c.Next()
 			return
 		}
@@ -71,7 +77,7 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		blocked := ""
 		for _, candidate := range models {
-			if !allowlist.Allows(candidate) {
+			if service.IsUnavailableLunaModel(candidate) || !allowlist.Allows(candidate) {
 				blocked = candidate
 				break
 			}

@@ -63,7 +63,7 @@ func TestCodexModelsFallbackPrefersGroupModelsListConfig(t *testing.T) {
 	recorder := performCodexModelsRequestForGroup(t, handler, group, "")
 
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	require.ElementsMatch(t, []string{"gpt-5.6-luna", "gpt-6.2-sol"}, codexHandlerManifestSlugs(t, recorder))
+	require.ElementsMatch(t, []string{"gpt-6.2-sol"}, codexHandlerManifestSlugs(t, recorder))
 }
 
 func TestCodexModelsUpstreamManifestWinsOverLocalFallback(t *testing.T) {

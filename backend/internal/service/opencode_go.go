@@ -31,7 +31,6 @@ func DefaultOpenCodeGoModelIDs() []string {
 	return []string{
 		"grok-4.7",
 		"grok-4.6",
-		"gpt-5.6-luna",
 		"glm-5.3-flash",
 		"glm-5.3",
 		"glm-5.2",

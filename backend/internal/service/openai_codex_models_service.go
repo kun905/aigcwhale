@@ -73,7 +73,7 @@ func FilterCodexModelIDsForGroup(modelIDs []string, group *Group) []string {
 		if modelID == "" {
 			continue
 		}
-		if isCodexDedicatedMediaModel(modelID) {
+		if IsUnavailableLunaModel(modelID) || isCodexDedicatedMediaModel(modelID) {
 			continue
 		}
 		if strings.Contains(modelID, "*") {
@@ -1041,7 +1041,8 @@ func buildCodexModelsManifest(
 		if metadataModelID == "" {
 			metadataModelID = modelID
 		}
-		if isCodexDedicatedMediaModel(modelID) || isCodexDedicatedMediaModel(metadataModelID) {
+		if IsUnavailableLunaModel(modelID) || IsUnavailableLunaModel(metadataModelID) ||
+			isCodexDedicatedMediaModel(modelID) || isCodexDedicatedMediaModel(metadataModelID) {
 			continue
 		}
 		seen[modelID] = struct{}{}

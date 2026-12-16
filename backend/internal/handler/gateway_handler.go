@@ -1604,6 +1604,9 @@ func writeModelsList(c *gin.Context, platform string, modelIDs []string) {
 	}
 	models := make([]claude.Model, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
+		if service.IsUnavailableLunaModel(modelID) {
+			continue
+		}
 		models = append(models, claude.Model{
 			ID:          modelID,
 			Type:        "model",
@@ -1690,6 +1693,9 @@ func writeOpenAIModelsList(c *gin.Context, modelIDs []string) {
 
 	models := make([]openai.Model, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
+		if service.IsUnavailableLunaModel(modelID) {
+			continue
+		}
 		if model, ok := defaultsByID[modelID]; ok {
 			models = append(models, model)
 			continue

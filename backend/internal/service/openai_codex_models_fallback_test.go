@@ -83,7 +83,7 @@ func TestBuildLocalCodexModelsFallbackManifestPrefersGroupModelsListConfig(t *te
 
 	require.NoError(t, err)
 	require.True(t, configured)
-	require.Equal(t, []string{"gpt-5.6-luna", "gpt-6.2-sol"}, codexFallbackManifestSlugs(t, manifest))
+	require.Equal(t, []string{"gpt-6.2-sol"}, codexFallbackManifestSlugs(t, manifest))
 }
 
 func TestBuildLocalCodexModelsFallbackManifestWildcardOnlyAllowlistStaysWithinAllowlist(t *testing.T) {

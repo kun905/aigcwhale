@@ -2,8 +2,24 @@ package service
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
+
+var lunaModelName = regexp.MustCompile(`^gpt-?[0-9]+(\.[0-9]+)?-luna($|[-:])`)
+
+// IsUnavailableLunaModel is this gateway's catalog policy. Keep model parsing
+// and historical pricing intact, but never advertise or forward a Luna model.
+func IsUnavailableLunaModel(model string) bool {
+	if !strings.Contains(strings.ToLower(model), "luna") {
+		return false
+	}
+	segment := strings.ToLower(lastOpenAIModelSegment(model))
+	if segment == "luna" || strings.HasPrefix(segment, "luna-") {
+		return true
+	}
+	return lunaModelName.MatchString(canonicalizeOpenAIModelAliasSpelling(segment)) || lunaModelName.MatchString(segment)
+}
 
 // GPT-5.5 retired from Codex with ChatGPT sign-in on 2026-10-14 at
 // 19:00 UTC. API-key upstreams remain supported. Do not infer upstream
@@ -21,6 +37,9 @@ func isRetiredOpenAISubscriptionModel(account *Account, upstreamModel string) bo
 // retain their existing listing policy. An explicitly mapped replacement is
 // allowed, but a public alias targeting retired GPT-5.5 is not.
 func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
+	if IsUnavailableLunaModel(modelID) {
+		return true
+	}
 	retired := false
 	for i := range accounts {
 		account := &accounts[i]
@@ -28,7 +47,7 @@ func openAIModelRetiredForAccounts(accounts []Account, modelID string) bool {
 			continue
 		}
 		target := resolveOpenAIAccountUpstreamModelForRequest(account, modelID, false)
-		if isRetiredOpenAISubscriptionModel(account, target) {
+		if IsUnavailableLunaModel(target) || isRetiredOpenAISubscriptionModel(account, target) {
 			retired = true
 		} else if account.IsModelSupported(modelID) {
 			return false
@@ -84,7 +103,8 @@ func filterRetiredOpenAIPublicModelsBody(body []byte, accounts []Account, codex 
 // Compact-only administrator mappings are evaluated against their actual
 // target, without treating an old client-visible name as a retired target.
 func supportsOpenAIRequestModel(account *Account, requestedModel string, requireCompact bool) bool {
-	if isRetiredOpenAISubscriptionModel(account, resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)) {
+	target := resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)
+	if IsUnavailableLunaModel(requestedModel) || IsUnavailableLunaModel(target) || isRetiredOpenAISubscriptionModel(account, target) {
 		return false
 	}
 	return account.isModelMappingSupported(requestedModel)

@@ -234,3 +234,38 @@ func TestGPT55RetirementEmptyListingSource(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, containsManifestModel(body, "gpt-5.5"))
 }
+
+func TestUnavailableLunaRoutingAndCatalogs(t *testing.T) {
+	account := Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	for _, model := range []string{"gpt-6-luna", "gpt-5.6-luna-max", "OpenAI/GPT_6_LUNA_HIGH", "gpt-6-luna-openai-compact", "gpt-5.6-luna-2026-06-01", "gpt-6.1-luna", "luna", "luna-max"} {
+		require.True(t, IsUnavailableLunaModel(model), model)
+		require.False(t, account.IsModelSupported(model), model)
+	}
+	for _, model := range []string{"gpt-6-sol", "gpt-5.6-terra", "gpt-6.3-astra", "custom-lunar", "gpt-6-lunar"} {
+		require.False(t, IsUnavailableLunaModel(model), model)
+		require.True(t, account.IsModelSupported(model), model)
+	}
+	account.Credentials = map[string]any{"model_mapping": map[string]any{"old-alias": "gpt-6-luna", "gpt-6-luna": "gpt-6-sol", "gpt-6-sol": "gpt-6-sol"}}
+	require.False(t, account.IsModelSupported("old-alias"))
+	require.False(t, account.IsModelSupported("gpt-6-luna"))
+	require.Equal(t, []string{"gpt-6-sol"}, filterRetiredOpenAIModelIDs([]Account{account}, []string{"old-alias", "gpt-6-luna", "gpt-6-sol"}))
+	channel := &Channel{ModelPricing: []ChannelModelPricing{{Platform: PlatformOpenAI, Models: []string{"gpt-5.6-luna", "gpt-6-sol"}}}}
+	require.Len(t, channel.SupportedModels(), 1)
+	require.Equal(t, "gpt-6-sol", channel.SupportedModels()[0].Name)
+	require.Len(t, channel.ModelPricing[0].Models, 2)
+}
+
+func TestUnavailableLunaCodexRefresh(t *testing.T) {
+	a := Account{ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
+	repo := codexModelsVisibilityAccountRepo{byGroup: map[int64][]Account{1: {a}}}
+	svc := &OpenAIGatewayService{accountRepo: repo}
+	group := &Group{ID: 1, Platform: PlatformOpenAI}
+	original := []byte(`{"models":[{"slug":"gpt-6-luna"},{"slug":"gpt-5.6-luna"},{"slug":"gpt-6-sol","keep":1}],"version":7}`)
+	etag := CodexModelsManifestETag(original)
+	r := &OpenAIModelsResponse{Body: original, ETag: etag}
+	require.NoError(t, svc.MergeGroupConfiguredCodexModels(context.Background(), group, r, etag))
+	require.False(t, r.NotModified)
+	require.NotEqual(t, etag, r.ETag)
+	require.JSONEq(t, `{"models":[{"slug":"gpt-6-sol","keep":1}],"version":7}`, string(r.Body))
+	require.Contains(t, string(original), "gpt-6-luna")
+}
