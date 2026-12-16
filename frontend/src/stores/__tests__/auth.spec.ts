@@ -64,7 +64,7 @@ describe('useAuthStore', () => {
     vi.useRealTimers()
   })
 
-  describe('administrator console opt-in', () => {
+  describe('console opt-in', () => {
     it('waits for a server-confirmed role even with a cached admin preference', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
@@ -105,6 +105,37 @@ describe('useAuthStore', () => {
       expect(ui.enabled.value).toBe(false)
     })
 
+    it('limits guest preview to one confirmed user on this deployment', async () => {
+      const store = useAuthStore()
+      const ui = createConsoleMode(store)
+      const login = async (id: number) => {
+        mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: { ...fakeUser, id } })
+        await store.login({ email: fakeUser.email, password: 'fixture' })
+      }
+      await login(5)
+      expect(ui.allowed.value).toBe(false)
+      vi.stubGlobal('location', new URL('https://sub.aigcwhale.top'))
+      try {
+        await login(5)
+        expect(store.isAdmin).toBe(false)
+        expect(ui.allowed.value).toBe(true)
+        expect(ui.enabled.value).toBe(false)
+        ui.toggle()
+        expect(localStorage.getItem('aiwhale.console.v1.user.5')).toBe('modern')
+        await store.logout()
+        expect(ui.allowed.value).toBe(false)
+        await login(6)
+        expect(ui.allowed.value).toBe(false)
+        await login(5)
+        expect(ui.enabled.value).toBe(true)
+        mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 5, status: 'disabled' } })
+        await store.refreshUser()
+        expect(ui.allowed.value).toBe(false)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    })
+
     it('discards a delayed profile from the previous login', async () => {
       const store = useAuthStore()
       mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: fakeAdminUser })
@@ -118,7 +149,7 @@ describe('useAuthStore', () => {
       finish({ data: fakeAdminUser })
       await expect(pending).rejects.toThrow('Account changed')
       expect(store.user?.id).toBe(fakeUser.id)
-      expect(store.confirmedAdminId).toBeNull()
+      expect(store.confirmedConsoleId).toBeNull()
     })
   })
 

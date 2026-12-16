@@ -3,7 +3,7 @@
     <button type="button" class="wh-icon" :aria-label="t('whale.allFeatures')" :aria-expanded="app.mobileOpen" @click="app.toggleMobileSidebar">
       <Icon name="menu" size="md" />
     </button>
-    <RouterLink to="/admin/dashboard" class="wh-logo" :aria-label="app.siteName">
+    <RouterLink :to="auth.isAdmin ? '/admin/dashboard' : '/dashboard'" class="wh-logo" :aria-label="app.siteName">
       <img :src="logo" alt="" />
       <span>{{ app.siteName }}</span>
     </RouterLink>
@@ -34,6 +34,9 @@ const logo = computed(() => sanitizeUrl(app.siteLogo || '', { allowRelative: tru
 const entries = computed(() => {
   const path = route.path
   const items = [{ to: '/keys', label: t('whale.keys'), active: path === '/keys' }]
+  if (!auth.isAdmin) {
+    items.unshift({ to: '/dashboard', label: t('dashboard.title'), active: path === '/dashboard' })
+  }
   if (!auth.isSimpleMode) {
     if (isFeatureFlagEnabled(FeatureFlags.payment)) {
       const kind = resolveSiteBillingMode(app.cachedPublicSettings)
@@ -43,7 +46,7 @@ const entries = computed(() => {
     }
     items.push({ to: '/usage', label: t('whale.usageShort'), active: path === '/usage' })
   }
-  items.push({ to: '/admin/dashboard', label: t('whale.admin'), active: path.startsWith('/admin/') })
+  if (auth.isAdmin) items.push({ to: '/admin/dashboard', label: t('whale.admin'), active: path.startsWith('/admin/') })
   return items
 })
 </script>

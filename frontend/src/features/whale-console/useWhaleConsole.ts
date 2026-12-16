@@ -1,7 +1,7 @@
 import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey } from 'vue'
 import type { useAuthStore } from '@/stores/auth'
 
-type Identity = Pick<ReturnType<typeof useAuthStore>, 'isAuthenticated' | 'isAdmin' | 'user' | 'confirmedAdminId'>
+type Identity = Pick<ReturnType<typeof useAuthStore>, 'isAuthenticated' | 'isAdmin' | 'user' | 'confirmedConsoleId'>
 interface ConsoleMode {
   allowed: ComputedRef<boolean>
   enabled: ComputedRef<boolean>
@@ -13,33 +13,32 @@ const inactive = computed(() => false)
 const classic: ConsoleMode = { allowed: inactive, enabled: inactive, toggle: () => {} }
 
 export function createConsoleMode(auth: Identity): ConsoleMode {
-  const accountId = computed(() => {
+  const preferenceKey = computed(() => {
     const id = auth.user?.id
-    return id && auth.isAuthenticated && auth.isAdmin && auth.user?.role === 'admin' &&
-      id === auth.confirmedAdminId ? id : null
+    if (!id || !auth.isAuthenticated || id !== auth.confirmedConsoleId) return null
+    return auth.isAdmin ? `aiwhale.console.v1.admin.${id}` : `aiwhale.console.v1.user.${id}`
   })
-  const allowed = computed(() => accountId.value !== null)
+  const allowed = computed(() => preferenceKey.value !== null)
   const optedIn = ref(false)
   const enabled = computed(() => allowed.value && optedIn.value)
-  const preference = (id: number) => `aiwhale.console.v1.admin.${id}`
 
-  watch(accountId, id => {
+  watch(preferenceKey, key => {
     optedIn.value = false
-    if (id === null) return
+    if (key === null) return
     try {
-      optedIn.value = localStorage.getItem(preference(id)) === 'modern'
+      optedIn.value = localStorage.getItem(key) === 'modern'
     } catch {
       // Private browsing can block persistence. The switch still works in memory.
     }
   }, { immediate: true, flush: 'sync' })
 
   function toggle() {
-    const id = accountId.value
-    if (id === null) return
+    const key = preferenceKey.value
+    if (key === null) return
     optedIn.value = !optedIn.value
     try {
-      if (optedIn.value) localStorage.setItem(preference(id), 'modern')
-      else localStorage.removeItem(preference(id))
+      if (optedIn.value) localStorage.setItem(key, 'modern')
+      else localStorage.removeItem(key)
     } catch {
       // Retain the in-memory choice for this tab.
     }

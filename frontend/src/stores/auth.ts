@@ -74,12 +74,20 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
+// This deployment's guest preview only affects the UI switch, never the user's role.
+function consoleParticipant(profile: Pick<User, 'id' | 'role' | 'status'>) {
+  if (profile.role === 'admin') return profile.id
+  if (globalThis.location?.hostname === 'sub.aigcwhale.top' && profile.role === 'user' &&
+      profile.status === 'active' && profile.id === 5) return profile.id
+  return null
+}
+
 export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
   const user = ref<User | null>(null)
   // Cached profile data may be stale. Only a server-confirmed role can opt in.
-  const confirmedAdminId = ref<number | null>(null)
+  const confirmedConsoleId = ref<number | null>(null)
   let sessionRevision = 0
   const token = ref<string | null>(null)
   const refreshTokenValue = ref<string | null>(null)
@@ -111,7 +119,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   function checkAuth(): void {
     sessionRevision++
-    confirmedAdminId.value = null
+    confirmedConsoleId.value = null
     const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
     const savedUser = localStorage.getItem(AUTH_USER_KEY)
     const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
@@ -318,7 +326,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
     const { run_mode: _run_mode, ...userData } = response.user
     user.value = userData
-    confirmedAdminId.value = userData.role === 'admin' ? userData.id : null
+    confirmedConsoleId.value = consoleParticipant(userData)
 
     // Persist to localStorage
     localStorage.setItem(AUTH_TOKEN_KEY, response.access_token)
@@ -363,7 +371,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   async function setToken(newToken: string): Promise<User> {
     const revision = ++sessionRevision
-    confirmedAdminId.value = null
+    confirmedConsoleId.value = null
     // Clear any previous state first (avoid mixing sessions)
     // Note: Don't clear localStorage here as OAuth callback may have set refresh_token
     stopAutoRefresh()
@@ -459,7 +467,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
       const { run_mode: _run_mode, ...userData } = response.data
       user.value = userData
-      confirmedAdminId.value = userData.role === 'admin' ? userData.id : null
+      confirmedConsoleId.value = consoleParticipant(userData)
 
       // Update localStorage
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
@@ -480,7 +488,7 @@ export const useAuthStore = defineStore('auth', () => {
    */
   function clearAuth(options?: { preservePendingAuthSession?: boolean }): void {
     sessionRevision++
-    confirmedAdminId.value = null
+    confirmedConsoleId.value = null
     // Stop auto-refresh
     stopAutoRefresh()
     // Stop token refresh
@@ -509,7 +517,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     // State
     user,
-    confirmedAdminId: readonly(confirmedAdminId),
+    confirmedConsoleId: readonly(confirmedConsoleId),
     token,
     runMode: readonly(runMode),
     pendingAuthSession: readonly(pendingAuthSession),
