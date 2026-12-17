@@ -65,7 +65,7 @@ describe('useAuthStore', () => {
   })
 
   describe('console opt-in', () => {
-    it('waits for a server-confirmed role even with a cached admin preference', async () => {
+    it('ignores cached admin preferences when the server confirms a regular user', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
       localStorage.setItem('auth_token', 'test-session')
@@ -77,11 +77,12 @@ describe('useAuthStore', () => {
       await Promise.resolve()
       await Promise.resolve()
       expect(store.user?.role).toBe('user')
-      ui.toggle()
+      expect(ui.allowed.value).toBe(true)
       expect(ui.enabled.value).toBe(false)
+      expect(store.isAdmin).toBe(false)
     })
 
-    it('defaults to classic, persists by admin, and loses access on role change', async () => {
+    it('defaults to classic, persists by admin, and clears the admin preference from view on role change', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
       const signIn = async (id: number) => {
@@ -101,39 +102,38 @@ describe('useAuthStore', () => {
       expect(ui.enabled.value).toBe(true)
       mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 2 } })
       await store.refreshUser()
-      expect(ui.allowed.value).toBe(false)
+      expect(ui.allowed.value).toBe(true)
       expect(ui.enabled.value).toBe(false)
     })
 
-    it('limits guest preview to one confirmed user on this deployment', async () => {
+    it('keeps opt-in choices private to each active user without granting admin access', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
       const login = async (id: number) => {
         mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: { ...fakeUser, id } })
         await store.login({ email: fakeUser.email, password: 'fixture' })
       }
-      await login(5)
-      expect(ui.allowed.value).toBe(false)
-      vi.stubGlobal('location', new URL('https://sub.aigcwhale.top'))
-      try {
-        await login(5)
+      for (const id of [5, 6, 731]) {
+        await login(id)
         expect(store.isAdmin).toBe(false)
         expect(ui.allowed.value).toBe(true)
         expect(ui.enabled.value).toBe(false)
         ui.toggle()
-        expect(localStorage.getItem('aiwhale.console.v1.user.5')).toBe('modern')
+        expect(ui.enabled.value).toBe(true)
+        expect(store.isAdmin).toBe(false)
         await store.logout()
         expect(ui.allowed.value).toBe(false)
-        await login(6)
-        expect(ui.allowed.value).toBe(false)
-        await login(5)
-        expect(ui.enabled.value).toBe(true)
-        mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 5, status: 'disabled' } })
-        await store.refreshUser()
-        expect(ui.allowed.value).toBe(false)
-      } finally {
-        vi.unstubAllGlobals()
       }
+      await login(6)
+      expect(ui.enabled.value).toBe(true)
+      ui.toggle()
+      await store.logout()
+      await login(5)
+      expect(ui.enabled.value).toBe(true)
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 5, status: 'disabled' } })
+      await store.refreshUser()
+      expect(ui.allowed.value).toBe(false)
+      expect(ui.enabled.value).toBe(false)
     })
 
     it('discards a delayed profile from the previous login', async () => {
@@ -149,7 +149,8 @@ describe('useAuthStore', () => {
       finish({ data: fakeAdminUser })
       await expect(pending).rejects.toThrow('Account changed')
       expect(store.user?.id).toBe(fakeUser.id)
-      expect(store.confirmedConsoleId).toBeNull()
+      expect(store.confirmedConsoleId).toBe(fakeUser.id)
+    expect(store.isAdmin).toBe(false)
     })
   })
 

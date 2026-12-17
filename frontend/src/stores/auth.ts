@@ -74,12 +74,10 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
-// This deployment's guest preview only affects the UI switch, never the user's role.
+// Only server-confirmed accounts may opt in. Role permissions are independent.
 function consoleParticipant(profile: Pick<User, 'id' | 'role' | 'status'>) {
   if (profile.role === 'admin') return profile.id
-  if (globalThis.location?.hostname === 'sub.aigcwhale.top' && profile.role === 'user' &&
-      profile.status === 'active' && profile.id === 5) return profile.id
-  return null
+  return profile.role === 'user' && profile.status === 'active' ? profile.id : null
 }
 
 export const useAuthStore = defineStore('auth', () => {
