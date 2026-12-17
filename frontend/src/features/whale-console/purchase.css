@@ -1,0 +1,176 @@
+/* The opt-in payment workspace uses the existing account and checkout data. */
+.wh-theme .wh-purchase { max-width: 1110px; container-type: inline-size; }
+.wh-purchase .wh-purchase-heading,
+.wh-purchase .wh-between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wh-purchase .wh-purchase-heading h2 {
+  font-size: clamp(23px, 2vw, 30px);
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -.035em;
+}
+.wh-purchase .wh-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--wh-sub);
+  font-size: 14px;
+}
+.wh-purchase .wh-text-link:hover { color: var(--wh-ink); }
+.wh-purchase .wh-purchase-tabs { background: var(--wh-soft); border-radius: 11px; }
+.wh-purchase .wh-purchase-tabs button { color: var(--wh-sub); }
+.wh-purchase .wh-purchase-tabs button[aria-pressed=true] {
+  background: var(--wh-paper);
+  color: var(--wh-ink);
+  box-shadow: 0 1px 4px #0001;
+}
+.wh-purchase .wh-payment-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.07fr);
+  gap: clamp(26px, 6cqw, 72px);
+  align-items: start;
+}
+.wh-purchase .wh-funds-overview, .wh-purchase .wh-pay-fields, .wh-purchase .wh-plans {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 20px;
+}
+.wh-purchase .wh-balance-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+  border-radius: 18px;
+  padding: clamp(20px, 2.7cqw, 31px);
+  min-height: clamp(190px, 22cqw, 245px);
+  color: #fff;
+  background: linear-gradient(90deg, #03181de6, #03181d70 68%, #06131a11),
+              linear-gradient(0deg, #020a10a3, transparent 65%),
+              #0b303b url('./ocean.webp') 50% 48% / cover;
+}
+.wh-purchase .wh-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -.5px;
+  overflow-wrap: anywhere;
+}
+.wh-purchase .wh-inline img { width: 29px; height: 29px; object-fit: cover; border-radius: 50%; filter: grayscale(1) brightness(1.3); }
+.wh-purchase .wh-balance-card strong {
+  display: block;
+  font-size: clamp(29px, 3.5cqw, 39px);
+  font-weight: 570;
+  letter-spacing: -1px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.wh-purchase .wh-mono { font-size: 13px; }
+.wh-purchase .wh-acct { font-size: 14px; overflow-wrap: anywhere; }
+.wh-purchase .wh-secondary { color: var(--wh-sub); flex: none; }
+.wh-purchase .wh-acct b { text-align: right; font-weight: 560; }
+.wh-purchase .wh-history { border-top: 1px solid var(--wh-line); padding-top: 16px; }
+.wh-purchase .wh-title { font-size: 15px; font-weight: 600; }
+.wh-purchase .wh-empty { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 28px 0; color: var(--wh-sub); font-size: 14px; }
+.wh-purchase .wh-order-item {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 70px;
+  border-bottom: 1px solid var(--wh-line);
+  padding: 10px 0;
+}
+.wh-purchase .wh-order-item:last-child { border-bottom: 0; }
+.wh-purchase .wh-order-item b { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.wh-purchase .wh-payment-mark {
+  display: grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+  background: var(--wh-soft);
+  color: var(--wh-sub);
+  border-radius: 10px;
+}
+.wh-purchase .wh-order-item:hover .wh-payment-mark { background: var(--wh-hover); color: var(--wh-ink); }
+.wh-purchase .wh-note { color: var(--wh-sub); font-size: 12px; }
+.wh-purchase .wh-history .wh-between { margin-bottom: 5px; }
+
+/* Checkout fields and plan confirmations share the same payment controls. */
+.wh-theme .wh-purchase .wh-pay-fields > :is(.wh-amount-section,.wh-channel-section) { padding: 0; border: 0; box-shadow: none; }
+.wh-purchase .wh-amount-section > .space-y-4 { display: flex; flex-direction: column-reverse; gap: 18px; }
+.wh-theme .wh-purchase .wh-amount-section > .space-y-4 > div { margin: 0; }
+.wh-purchase .wh-amount-section .grid { gap: 13px 11px; }
+.wh-purchase .wh-amount-section .grid > button {
+  min-height: 46px;
+  padding: 10px 6px;
+  border-width: 1px;
+  border-radius: 9px;
+  font-size: 15px;
+}
+.wh-purchase .wh-pay-fields .grid > button.border-gray-200:not(:disabled) {
+  background: var(--wh-paper);
+  color: var(--wh-ink);
+  border-color: var(--wh-edge);
+}
+.wh-purchase .wh-pay-fields .grid > button:not(:disabled):hover { border-color: var(--wh-sub); }
+.wh-purchase .wh-amount-section .grid > button[aria-pressed=true] {
+  color: var(--wh-ink);
+  background: var(--wh-soft);
+  border-color: var(--wh-ink);
+  box-shadow: inset 0 0 0 .5px var(--wh-ink);
+}
+.wh-theme .wh-purchase .wh-amount-section input.input[inputmode=decimal] {
+  font-size: 18px;
+  line-height: 1.5;
+  min-height: 52px;
+  padding-left: 44px;
+  border-radius: 9px;
+}
+.wh-purchase [data-testid=payment-method-grid] { grid-template-columns: repeat(auto-fit,minmax(min(135px,100%),1fr)); }
+.wh-purchase [data-testid=payment-method-grid] button { height: 51px; padding-inline: 9px; border-radius: 10px; }
+.wh-purchase [data-testid=payment-method-grid] img { width: 23px; height: 23px; }
+.wh-purchase [data-testid=payment-method-label] { font-size: 14px; }
+.wh-theme .wh-purchase .wh-pay-fields > .wh-summary {
+  padding: 17px 18px;
+  border-radius: 12px;
+  background: var(--wh-surface);
+  border: none;
+}
+.wh-purchase .wh-summary .flex { flex-wrap: wrap; gap: 6px; border-color: var(--wh-line); }
+.wh-purchase .wh-summary [data-testid=recharge-credited-row] > span:last-child,
+.wh-purchase .wh-balance-after strong { color: var(--wh-ink); font-size: 16px; font-weight: 610; }
+.wh-purchase .wh-balance-after { padding-top: 9px; border-top: 1px solid var(--wh-edge); color: var(--wh-sub); }
+.wh-purchase .wh-plans > .group { background: var(--wh-paper); border-color: var(--wh-edge); border-radius: 14px; }
+.wh-purchase .wh-plans > .group:hover { box-shadow: 0 3px 12px #0000000a; border-color: var(--wh-sub); }
+.wh-purchase .wh-plans > .group > div:first-child { height: 3px; background: var(--wh-green); }
+.wh-purchase .wh-plans .grid { background: var(--wh-surface); }
+.wh-purchase .wh-plans .text-2xl, .wh-purchase .wh-plan-confirm .text-3xl { color: var(--wh-ink); }
+.wh-purchase .wh-plan-confirm { overflow-wrap: anywhere; }
+.wh-theme .wh-purchase .wh-pay-fields > button.btn:not(.btn-secondary), .wh-purchase .wh-plans button {
+  background: var(--wh-solid);
+  border-color: var(--wh-solid);
+  color: var(--wh-inverse);
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 9px;
+  box-shadow: none;
+  min-height: 46px;
+}
+.wh-purchase .wh-pay-fields > button.btn:not(:disabled):hover, .wh-purchase .wh-plans button:hover { opacity: .85; }
+@container (max-width: 760px) {
+  .wh-purchase .wh-payment-grid { grid-template-columns: minmax(0,1fr); gap: 22px; }
+  .wh-purchase .wh-funds-overview { display: contents; }
+  .wh-purchase .wh-history { order: 1; }
+  .wh-purchase .wh-balance-card { min-height: 155px; }
+  .wh-purchase .wh-pay-fields > .card { min-width: 0; }
+}
+@container (max-width: 450px) {
+  .wh-purchase .wh-amount-section .grid { gap: 13px 8px; }
+  .wh-purchase .wh-amount-section [data-testid=quick-amount-bonus-badge] { right: -2px; }
+  .wh-purchase .wh-plans .grid { grid-template-columns: minmax(0,1fr); }
+  .wh-purchase .wh-plans .grid .col-span-2 { grid-column: span 1; }
+  .wh-purchase .wh-plans .mb-3.flex.items-start { flex-wrap: wrap; }
+  .wh-purchase .wh-plans .mb-3.flex.items-start > .min-w-0 { min-width: 130px; }
+}

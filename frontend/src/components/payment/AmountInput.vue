@@ -9,6 +9,7 @@
         <button
           v-for="amt in filteredAmounts"
           :key="amt"
+          :aria-pressed="modelValue === amt"
           type="button"
           :class="[
             'relative rounded-lg border-2 px-3 py-3 text-center font-medium transition-colors',
@@ -34,7 +35,7 @@
               <span class="h-1 w-1 shrink-0 rounded-full bg-white"></span>
             </span>
           </span>
-          <span class="block">{{ showCurrency ? currencySymbol(currency) : '' }}{{ amt }}</span>
+          <span class="block">{{ amt }}</span>
           <!-- 配置了优惠阶梯时，所有按钮都显示第二行，保持高度一致：赠金显示到账 USD，折扣显示折后实付 -->
           <span
             v-if="showSecondLine"
@@ -60,6 +61,7 @@
         <input
           type="text"
           inputmode="decimal"
+          :aria-label="t('payment.customAmount')"
           :value="customText"
           :placeholder="placeholderText"
           class="input w-full py-3 pl-8 pr-4"
