@@ -54,7 +54,7 @@ import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 defineProps<{ subscription: boolean }>()
 const money = new Intl.NumberFormat('en-US', {
-  style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6
+  style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2
 })
 function usd(value: number | null | undefined) {
   return value != null && Number.isFinite(value) ? money.format(value) : '—'
