@@ -1,7 +1,7 @@
 <template>
   <aside
     class="sidebar"
-    :inert="enabled && !mobileOpen"
+    :inert="enabled && !desktop && !mobileOpen"
     :class="[
       sidebarCollapsed ? 'w-[72px]' : 'w-64',
       { '-translate-x-full lg:translate-x-0': !mobileOpen }
@@ -9,9 +9,6 @@
   >
     <!-- Logo/Brand -->
     <div class="sidebar-header" :class="{ 'sidebar-header-collapsed': sidebarCollapsed }">
-      <button v-if="enabled" type="button" class="wh-icon wh-close-menu" :aria-label="t('whale.closeMenu')" @click="closeMobile">
-        <Icon name="x" size="md" />
-      </button>
       <!-- Custom Logo or Default Logo -->
       <router-link
         :to="homePath"
@@ -29,14 +26,23 @@
           {{ siteName }}
         </router-link>
         <!-- Version Badge -->
-        <VersionBadge :version="siteVersion" />
+        <VersionBadge v-if="!enabled" :version="siteVersion" />
       </div>
+      <button v-if="enabled && !desktop" type="button" class="wh-collapse" :aria-label="t('common.toggleMenu')" @click="closeMobile">
+        <Icon name="x" size="md" />
+      </button>
+      <button v-else-if="enabled" type="button" class="wh-collapse" :aria-label="t(sidebarCollapsed ? 'nav.expand' : 'nav.collapse')" @click="toggleSidebar">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M10 3v18" />
+        </svg>
+      </button>
     </div>
 
     <!-- Navigation -->
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
       <!-- Admin View: Admin menu first, then personal menu -->
       <template v-if="isAdmin">
+        <div v-if="enabled && !sidebarCollapsed" class="wh-group">{{ t('whale.management') }}</div>
         <!-- Admin Section -->
         <div class="sidebar-section">
           <template v-for="item in adminNavItems" :key="item.path">
@@ -133,26 +139,29 @@
       <!-- Regular User View -->
       <template v-else-if="!appStore.backendModeEnabled">
         <div class="sidebar-section">
-          <router-link
-            v-for="item in userNavItems"
-            :key="item.path"
-            :to="item.path"
-            class="sidebar-link mb-1"
-            :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
-            :title="sidebarCollapsed ? item.label : undefined"
-            :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
-            @click="handleMenuItemClick(item.path)"
-          >
-            <span v-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
-            <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
-            <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
-          </router-link>
+          <div v-if="enabled && !sidebarCollapsed" class="wh-group">{{ t('whale.workspace') }}</div>
+          <template v-for="item in userNavItems" :key="item.path">
+            <div v-if="enabled && !sidebarCollapsed && item.path === accountStart" class="wh-group wh-account-group">{{ t('nav.myAccount') }}</div>
+            <router-link
+              :to="item.path"
+              class="sidebar-link mb-1"
+              :class="{ 'sidebar-link-active': isActive(item.path), 'sidebar-link-collapsed': sidebarCollapsed }"
+              :title="sidebarCollapsed ? item.label : undefined"
+              :data-tour="item.path === '/keys' ? 'sidebar-my-keys' : undefined"
+              @click="handleMenuItemClick(item.path)"
+            >
+              <span v-if="item.iconSvg" class="h-5 w-5 flex-shrink-0 sidebar-svg-icon" v-html="sanitizeSvg(item.iconSvg)"></span>
+              <component v-else :is="item.icon" class="h-5 w-5 flex-shrink-0" />
+              <span class="sidebar-label" :class="{ 'sidebar-label-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">{{ item.label }}</span>
+            </router-link>
+          </template>
         </div>
       </template>
     </nav>
 
     <!-- Bottom Section -->
-    <div class="mt-auto border-t border-gray-100 p-3 dark:border-dark-800">
+    <div id="wh-account" v-show="enabled && desktop" />
+    <div v-if="!enabled || !desktop" class="mt-auto border-t border-gray-100 p-3 dark:border-dark-800">
       <!-- Theme Toggle -->
       <button
         @click="toggleTheme"
@@ -186,8 +195,7 @@
   <transition name="fade">
     <div
       v-if="mobileOpen"
-      class="fixed inset-0 z-30 bg-black/50"
-      :class="enabled ? 'wh-drawer-backdrop' : 'lg:hidden'"
+      class="fixed inset-0 z-30 bg-black/50 lg:hidden"
       @click="closeMobile"
     ></div>
   </transition>
@@ -195,8 +203,9 @@
 
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useMediaQuery, useEventListener } from '@vueuse/core'
 import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import VersionBadge from '@/components/common/VersionBadge.vue'
@@ -254,7 +263,12 @@ const adminSettingsStore = useAdminSettingsStore()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
 
 const { enabled } = useWhaleConsole()
-const sidebarCollapsed = computed(() => !enabled.value && appStore.sidebarCollapsed)
+const desktop = useMediaQuery('(min-width: 1024px)')
+const sidebarCollapsed = computed(() => appStore.sidebarCollapsed && (!enabled.value || desktop.value))
+useEventListener('keydown', event => {
+  if (enabled.value && event.key === 'Escape' && appStore.mobileOpen) closeMobile()
+})
+defineExpose({ toggleTheme })
 const mobileOpen = computed(() => appStore.mobileOpen)
 const isAdmin = computed(() => authStore.isAdmin)
 const sidebarNavRef = ref<HTMLElement | null>(null)
@@ -766,6 +780,9 @@ function finalizeNav(items: NavItem[]): NavItem[] {
 
 // User navigation items (for regular users)
 const userNavItems = computed((): NavItem[] => finalizeNav(buildSelfNavItems(true)))
+const accountStart = computed(() => userNavItems.value.find(item =>
+  ['/subscriptions', '/purchase', '/orders', '/redeem', '/affiliate', '/profile'].includes(item.path)
+)?.path)
 
 // Personal navigation items (for admin's "My Account" section, without Dashboard).
 // Admins access 可用渠道 from this section just like regular users — there is no
@@ -887,7 +904,6 @@ function toggleTheme() {
 function closeMobile() {
   appStore.setMobileOpen(false)
 }
-defineExpose({ toggleTheme })
 
 function handleMenuItemClick(itemPath: string) {
   if (mobileOpen.value) {

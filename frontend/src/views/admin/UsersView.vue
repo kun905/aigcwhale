@@ -1,6 +1,5 @@
 <template>
   <AppLayout :switch-locked="showCreateModal || showEditModal || showBulkEditModal || showBalanceModal || showDeleteDialog">
-    <ViewChoice v-if="modern" v-model="tableMode" />
     <TablePageLayout>
       <!-- Single Row: Search, Filters, and Actions -->
       <template #filters>
@@ -275,9 +274,7 @@
 
       <!-- Users Table -->
       <template #table>
-        <RecordBrowser v-if="modern && !tableMode" :items="users" :loading="loading" @edit-user="handleEdit" @view-keys="handleViewApiKeys" />
         <DataTable
-          v-else
           :columns="columns"
           :data="users"
           :loading="loading"
@@ -795,8 +792,6 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
-import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -837,10 +832,6 @@ import UserBalanceHistoryModal from '@/components/admin/user/UserBalanceHistoryM
 import GroupReplaceModal from '@/components/admin/user/GroupReplaceModal.vue'
 
 const appStore = useAppStore()
-const { enabled: modern } = useWhaleConsole()
-const ViewChoice = defineAsyncComponent(() => import('@/features/whale-console/ViewChoice.vue'))
-const RecordBrowser = defineAsyncComponent(() => import('@/features/whale-console/RecordBrowser.vue'))
-const tableMode = ref(false)
 
 // Generate dynamic attribute columns from enabled definitions
 const attributeColumns = computed<Column[]>(() =>

@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { useChartPalette } from '@/features/whale-console/useWhaleConsole'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -58,14 +59,15 @@ const isDarkMode = computed(() => {
   return document.documentElement.classList.contains('dark')
 })
 
+const palette = useChartPalette(['#3b82f6', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6'])
 const chartColors = computed(() => ({
   text: isDarkMode.value ? '#e5e7eb' : '#374151',
   grid: isDarkMode.value ? '#374151' : '#e5e7eb',
-  input: '#3b82f6',
-  output: '#10b981',
-  cacheCreation: '#f59e0b',
-  cacheRead: '#06b6d4',
-  cacheHitRate: '#8b5cf6'
+  input: palette.value[0],
+  output: palette.value[1],
+  cacheCreation: palette.value[2],
+  cacheRead: palette.value[3],
+  cacheHitRate: palette.value[4]
 }))
 
 const chartData = computed(() => {

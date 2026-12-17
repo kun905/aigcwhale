@@ -1,6 +1,6 @@
 <template>
   <AppLayout :switch-locked="loading || submitting || paymentPhase === 'paying' || !!selectedPlan || showRenewalModal">
-    <div class="mx-auto max-w-4xl space-y-6" :class="{ 'wh-purchase': modern }">
+    <div class="mx-auto max-w-4xl space-y-6" :class="{ 'wh-purchase': modern && activeTab === 'recharge' && paymentPhase === 'select' }">
       <div v-if="loading" class="flex items-center justify-center py-20">
         <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
       </div>
@@ -39,18 +39,16 @@
           </div>
           <!-- Top-up Tab -->
           <template v-else-if="activeTab === 'recharge'">
-            <div :class="modern ? 'wh-payment-grid' : 'space-y-6'">
             <!-- Recharge Account Card -->
-            <BalanceOverview v-if="modern" />
-            <div v-else class="card p-5">
+            <div class="card p-5 wh-payment-account">
               <p class="text-xs font-medium text-gray-400 dark:text-gray-500">{{ t('payment.rechargeAccount') }}</p>
               <p class="mt-1 text-base font-semibold text-gray-900 dark:text-white">{{ user?.username || '' }}</p>
-              <p class="mt-0.5 text-sm font-medium text-green-600 dark:text-green-400">{{ t('payment.currentBalance') }}: {{ user?.balance?.toFixed(2) || '0.00' }}</p>
+              <p class="mt-0.5 text-sm font-medium text-green-600 dark:text-green-400">{{ t('payment.currentBalance') }}: {{ modern ? '$' : '' }}{{ user?.balance?.toFixed(2) || '0.00' }}</p>
             </div>
             <div v-if="enabledMethods.length === 0" class="card py-16 text-center">
               <p class="text-gray-500 dark:text-gray-400">{{ t('payment.notAvailable') }}</p>
             </div>
-            <div v-else :class="modern ? 'wh-pay-fields' : 'space-y-6'">
+            <template v-else>
             <div class="card p-6">
               <!-- 充值赠送活动文案（后台 Markdown 配置，空则不渲染） -->
               <div
@@ -105,7 +103,7 @@
                   <span class="text-gray-500 dark:text-gray-400">{{ t('payment.creditedBalance') }}</span>
                   <span :class="bonusQuote.percent > 0 ? 'font-semibold text-gray-900 dark:text-white' : 'text-gray-900 dark:text-white'">${{ creditedAmount.toFixed(2) }}</span>
                 </div>
-                <div v-if="modern && !amountError && user" class="wh-between wh-balance-after">
+                <div v-if="modern && !amountError && user" class="flex justify-between font-medium">
                   <span>{{ t('whale.estimatedBalance') }}</span>
                   <strong>${{ (user.balance + creditedAmount).toFixed(2) }}</strong>
                 </div>
@@ -121,8 +119,7 @@
               </span>
               <span v-else>{{ t('payment.createOrder') }} {{ formatSelectedPaymentAmount(totalAmount) }}</span>
             </button>
-            </div>
-            </div>
+            </template>
           </template>
           <!-- Subscribe Tab -->
           <template v-else-if="activeTab === 'subscription'">
@@ -287,7 +284,6 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
 import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -342,7 +338,6 @@ const appStore = useAppStore()
 
 const user = computed(() => authStore.user)
 const { enabled: modern } = useWhaleConsole()
-const BalanceOverview = defineAsyncComponent(() => import('@/features/whale-console/BalanceOverview.vue'))
 const activeSubscriptions = computed(() => subscriptionStore.activeSubscriptions)
 
 function getDaysRemaining(expiresAt: string): number {

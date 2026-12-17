@@ -1,6 +1,5 @@
 <template>
   <AppLayout :switch-locked="showDialog">
-    <ViewChoice v-if="modern" v-model="tableMode" />
     <TablePageLayout>
       <template #filters>
         <div class="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
@@ -49,9 +48,7 @@
       </template>
 
       <template #table>
-        <RecordBrowser v-if="modern && !tableMode" :items="channels" :loading="loading" @edit-channel="openEditDialog" />
         <DataTable
-          v-else
           :columns="columns"
           :data="channels"
           :loading="loading"
@@ -647,8 +644,6 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
-import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -678,10 +673,6 @@ import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 const { t } = useI18n()
 const appStore = useAppStore()
-const { enabled: modern } = useWhaleConsole()
-const ViewChoice = defineAsyncComponent(() => import('@/features/whale-console/ViewChoice.vue'))
-const RecordBrowser = defineAsyncComponent(() => import('@/features/whale-console/RecordBrowser.vue'))
-const tableMode = ref(false)
 
 // Web Search global enabled state (loaded once on mount)
 // Platforms that support the account-level Web Search emulation toggle

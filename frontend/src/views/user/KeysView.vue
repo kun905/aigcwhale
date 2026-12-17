@@ -1,20 +1,6 @@
 <template>
   <AppLayout :switch-locked="submitting || showCreateModal || showEditModal || showBulkEditModal || showUseKeyModal || showDeleteDialog || !!pendingCcsRow">
-    <ViewChoice v-if="modern" v-model="tableMode" />
-    <KeyWorkspace
-      v-if="modern && !tableMode"
-      v-model:selected="focusedId"
-      v-model:days="focusedDays"
-      v-model:search="filterSearch"
-      :items="apiKeys" :pagination="pagination" :loading="loading" :settings="publicSettings"
-      :status="filterStatus" :group="filterGroupId" :group-options="groupFilterOptions" :status-options="statusFilterOptions"
-      :copied-id="copiedKeyId" :simple="simpleMode"
-      @search="onFilterChange" @group="onGroupFilterChange" @status="onStatusFilterChange"
-      @create="showCreateModal = true" @reload="loadApiKeys" @clear="clearKeyFilters"
-      @copy="copyToClipboard($event.key, $event.id)" @use="openUseKeyModal" @edit="editKey"
-      @page="handlePageChange" @size="handlePageSizeChange"
-    />
-    <TablePageLayout v-else>
+    <TablePageLayout class="wh-keys">
       <template #filters>
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
@@ -1215,9 +1201,6 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
-import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
-import { useAuthStore } from '@/stores/auth'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
@@ -1278,13 +1261,6 @@ interface GroupOption {
 }
 
 const appStore = useAppStore()
-const { enabled: modern } = useWhaleConsole()
-const KeyWorkspace = defineAsyncComponent(() => import('@/features/whale-console/KeyWorkspace.vue'))
-const ViewChoice = defineAsyncComponent(() => import('@/features/whale-console/ViewChoice.vue'))
-const simpleMode = computed(() => useAuthStore().isSimpleMode)
-const tableMode = ref(false)
-const focusedId = ref<number | null>(null)
-const focusedDays = ref(7)
 const onboardingStore = useOnboardingStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
@@ -1534,13 +1510,6 @@ const onFilterChange = () => {
   selectedIds.value = []
   pagination.value.page = 1
   loadApiKeys()
-}
-
-function clearKeyFilters() {
-  filterSearch.value = ''
-  filterStatus.value = ''
-  filterGroupId.value = ''
-  onFilterChange()
 }
 
 const onGroupFilterChange = (value: string | number | boolean | null) => {
@@ -1925,7 +1894,7 @@ const handleSubmit = async () => {
       appStore.showSuccess(t('keys.keyUpdatedSuccess'))
     } else {
       const customKey = formData.value.use_custom_key ? formData.value.custom_key : undefined
-      const created = await keysAPI.create(
+      await keysAPI.create(
         formData.value.name,
         formData.value.group_id,
         customKey,
@@ -1935,14 +1904,6 @@ const handleSubmit = async () => {
         expiresInDays,
         rateLimitData
       )
-      if (modern.value && !tableMode.value && created?.id) {
-        focusedId.value = created.id
-        pagination.value.page = 1
-        filterSearch.value = ''
-        filterStatus.value = ''
-        filterGroupId.value = ''
-        sortState.value = { sort_by: 'created_at', sort_order: 'desc' }
-      }
       appStore.showSuccess(t('keys.keyCreatedSuccess'))
       // Only advance tour if active, on submit step, and creation succeeded
       if (onboardingStore.isCurrentStep('[data-tour="key-form-submit"]')) {

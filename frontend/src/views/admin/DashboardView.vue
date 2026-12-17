@@ -6,25 +6,7 @@
         <LoadingSpinner />
       </div>
 
-      <AdminOverview
-        v-else-if="modern && stats"
-        :stats="stats" :trend="trendData" :models="modelStats" :loading="chartsLoading"
-        :batch="canUseBatchImage" :revision="revision"
-      >
-        <DateRangePicker v-model:start-date="startDate" v-model:end-date="endDate" @change="onDateRangeChange" />
-        <div class="w-28"><Select v-model="granularity" :options="granularityOptions" @change="loadChartData" /></div>
-        <button type="button" class="wh-icon" :aria-label="t('common.refresh')" :disabled="chartsLoading" @click="refreshOverview">
-          <Icon name="refresh" size="md" :class="{ 'animate-spin': chartsLoading }" />
-        </button>
-      </AdminOverview>
-      <div v-else-if="modern && !stats" class="wh-empty" role="status">
-        {{ t('admin.dashboard.failedToLoad') }}
-        <button type="button" class="wh-btn" @click="loadDashboardStats">{{ t('whale.retry') }}</button>
-      </div>
-      <button v-if="modern && stats" class="wh-text-link" type="button" :aria-expanded="expandedReport" @click="expandedReport = !expandedReport">
-        <Icon :name="expandedReport ? 'chevronUp' : 'chevronDown'" size="sm" />{{ t('whale.reports') }}
-      </button>
-      <template v-if="!loading && stats && (!modern || expandedReport)">
+      <template v-else-if="stats">
         <!-- Row 1: Core Stats -->
         <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <!-- Total API Keys -->
@@ -235,7 +217,7 @@
         </div>
 
         <!-- Quick Actions -->
-        <div v-if="!modern" class="card p-4">
+        <div class="card p-4">
           <div class="mb-3 flex items-center justify-between">
             <h2 class="text-sm font-semibold text-gray-900 dark:text-white">
               {{ t('admin.dashboard.quickActions') }}
@@ -285,7 +267,7 @@
         <!-- Charts Section -->
         <div class="space-y-6">
           <!-- Date Range Filter -->
-          <div v-if="!modern" class="card p-4">
+          <div class="card p-4">
             <div class="flex flex-wrap items-center gap-4">
               <div class="flex items-center gap-2">
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -366,8 +348,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, onMounted } from 'vue'
-import { useWhaleConsole } from '@/features/whale-console/useWhaleConsole'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
@@ -414,14 +395,6 @@ ChartJS.register(
 )
 
 const appStore = useAppStore()
-const { enabled: modern } = useWhaleConsole()
-const AdminOverview = defineAsyncComponent(() => import('@/features/whale-console/AdminOverview.vue'))
-const expandedReport = ref(false)
-const revision = ref(0)
-function refreshOverview() {
-  revision.value++
-  void loadDashboardStats()
-}
 const router = useRouter()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
 const stats = ref<DashboardStats | null>(null)
