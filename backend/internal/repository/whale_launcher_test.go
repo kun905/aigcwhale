@@ -52,35 +52,44 @@ func TestLauncherLocalPostgres(t *testing.T) {
 	repo := repository.NewAPIKeyRepository(client, db)
 	svc := service.NewAPIKeyService(repo, repository.NewUserRepository(client, db), repository.NewGroupRepository(client, db),
 		repository.NewUserSubscriptionRepository(client), repository.NewUserGroupRateRepository(db), nil, cfg)
-	var user, cheap, premium, excluded int64
+	var user int64
+	cheap, standard, premium, excluded := int64(3), int64(6), int64(25), int64(14)
 	require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash,balance) VALUES('lin@example.test','test',17.80) RETURNING id`).Scan(&user))
 	for _, g := range []struct {
 		name    string
-		id      *int64
+		id      int64
 		rate    float64
 		private bool
-	}{{"budget", &cheap, 0.5, false}, {"quality", &premium, 1.2, false}, {"private", &excluded, 1, true}} {
-		require.NoError(t, db.QueryRow(`INSERT INTO groups(name,platform,rate_multiplier,is_exclusive) VALUES($1,'openai',$2,$3) RETURNING id`, g.name, g.rate, g.private).Scan(g.id))
+	}{{"budget", cheap, 0.5, false}, {"standard", standard, 0.7, false}, {"premium", premium, 1.2, false}, {"other-public", excluded, 0.01, false}} {
+		_, e := db.Exec(`INSERT INTO groups(id,name,platform,rate_multiplier,is_exclusive) VALUES($1,$2,'openai',$3,$4)`, g.id, g.name, g.rate, g.private)
+		require.NoError(t, e)
 	}
 	pair := func(group int64) (string, string, int64) {
 		p, e := svc.StartLauncher()
 		require.NoError(t, e)
 		_, e = svc.ExchangeLauncher(ctx, p.Secret)
 		require.ErrorIs(t, e, service.ErrLauncherPending)
-		code, groups, e := svc.LauncherPreview(ctx, user, p.Ticket)
+		code, e := svc.LauncherPreview(p.Ticket)
 		require.NoError(t, e)
 		require.Equal(t, p.Code, code)
-		require.Len(t, groups, 2)
-		require.Equal(t, cheap, groups[0].ID)
-		require.ErrorIs(t, svc.ApproveLauncher(ctx, user, p.Ticket+"0", group), service.ErrLauncherDenied)
-		require.ErrorIs(t, svc.ApproveLauncher(ctx, user, p.Ticket, excluded), service.ErrLauncherGroup)
-		require.NoError(t, svc.ApproveLauncher(ctx, user, p.Ticket, group))
-		require.ErrorIs(t, svc.ApproveLauncher(ctx, user, p.Ticket, group), service.ErrLauncherDenied)
+		require.ErrorIs(t, svc.ApproveLauncher(ctx, user, p.Ticket+"0"), service.ErrLauncherDenied)
+		require.NoError(t, svc.ApproveLauncher(ctx, user, p.Ticket))
+		require.ErrorIs(t, svc.ApproveLauncher(ctx, user, p.Ticket), service.ErrLauncherDenied)
 		session, e := svc.ExchangeLauncher(ctx, p.Secret)
 		require.NoError(t, e)
 		_, e = svc.ExchangeLauncher(ctx, p.Secret)
 		require.ErrorIs(t, e, service.ErrLauncherPending)
 		st, e := svc.LauncherStatus(ctx, session)
+		require.NoError(t, e)
+		require.Zero(t, st.GroupID)
+		require.False(t, st.Enabled)
+		require.Len(t, st.Groups, 3)
+		require.Equal(t, []int64{cheap, standard, premium}, []int64{st.Groups[0].ID, st.Groups[1].ID, st.Groups[2].ID})
+		require.Equal(t, "GPT Pro 200", st.Groups[2].Name)
+		_, e = svc.LauncherAccess(ctx, session)
+		require.ErrorIs(t, e, service.ErrLauncherGroup)
+		require.NoError(t, svc.SwitchLauncherGroup(ctx, session, group))
+		st, e = svc.LauncherStatus(ctx, session)
 		require.NoError(t, e)
 		require.Equal(t, group, st.GroupID)
 		require.True(t, st.Enabled)
@@ -100,6 +109,25 @@ func TestLauncherLocalPostgres(t *testing.T) {
 	require.NoError(t, e)
 	require.Equal(t, int64(2), count)
 	require.ErrorIs(t, svc.SwitchLauncherGroup(ctx, a, excluded), service.ErrLauncherGroup)
+	_, e = svc.Update(ctx, idA, user, service.UpdateAPIKeyRequest{GroupID: &excluded})
+	require.ErrorIs(t, e, service.ErrGroupNotAllowed)
+	// Legacy devices outside the catalog cannot use an old model token.
+	_, e = db.Exec("UPDATE api_keys SET group_id=$1 WHERE id=$2", excluded, idA)
+	require.NoError(t, e)
+	_, e = svc.GatewayCredential(ctx, accessA, "POST", "/v1/responses")
+	require.ErrorIs(t, e, service.ErrAPIKeyNotFound)
+	_, e = svc.LauncherAccess(ctx, a)
+	require.ErrorIs(t, e, service.ErrLauncherGroup)
+	st, e := svc.LauncherStatus(ctx, a)
+	require.NoError(t, e)
+	require.Zero(t, st.GroupID)
+	require.False(t, st.Enabled)
+	_, e = db.Exec("UPDATE groups SET is_exclusive=true WHERE id=$1", standard)
+	require.NoError(t, e)
+	require.ErrorIs(t, svc.SwitchLauncherGroup(ctx, a, standard), service.ErrLauncherGroup)
+	st, e = svc.LauncherStatus(ctx, a)
+	require.NoError(t, e)
+	require.Len(t, st.Groups, 2)
 	require.NoError(t, svc.SwitchLauncherGroup(ctx, a, premium))
 	key, e := svc.GatewayCredential(ctx, accessA, "POST", "/v1/responses")
 	require.NoError(t, e)

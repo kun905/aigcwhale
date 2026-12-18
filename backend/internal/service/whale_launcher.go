@@ -157,17 +157,35 @@ func (s *APIKeyService) StartLauncher() (*LauncherPair, error) {
 	ticket := s.signLauncher("pair", launcherDigest(secret), time.Now().Add(launcherPairTTL))
 	return &LauncherPair{secret, ticket, launcherCode(ticket), int(launcherPairTTL.Seconds())}, nil
 }
-func (s *APIKeyService) LauncherPreview(ctx context.Context, uid int64, ticket string) (string, []LauncherGroup, error) {
+func (s *APIKeyService) LauncherPreview(ticket string) (string, error) {
 	if _, err := s.launcherRepo(); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	id, _, err := s.verifyLauncher("pair", ticket, launcherPairTTL)
 	if err != nil || !validLauncherSecret(id) {
-		return "", nil, ErrLauncherDenied
+		return "", ErrLauncherDenied
 	}
-	groups, err := s.launcherGroups(ctx, uid)
-	return launcherCode(ticket), groups, err
+	return launcherCode(ticket), nil
 }
+
+// Stable AI Whale catalog IDs. Prices, peak multipliers and permissions
+// still come from the normal group and billing services.
+func launcherTier(id int64) string {
+	switch id {
+	case 3:
+		return "GPT Plus"
+	case 6:
+		return "GPT Pro"
+	case 25:
+		return "GPT Pro 200"
+	}
+	return ""
+}
+
+func launcherGroupAllowed(g *Group) bool {
+	return g != nil && launcherTier(g.ID) != "" && g.Platform == PlatformOpenAI && g.IsActive()
+}
+
 func (s *APIKeyService) launcherGroups(ctx context.Context, uid int64) ([]LauncherGroup, error) {
 	groups, err := s.GetAvailableGroups(ctx, uid)
 	if err != nil {
@@ -177,19 +195,19 @@ func (s *APIKeyService) launcherGroups(ctx context.Context, uid int64) ([]Launch
 	if err != nil {
 		return nil, err
 	}
-	out := make([]LauncherGroup, 0, len(groups))
+	out := make([]LauncherGroup, 0, 3)
 	now := time.Now()
 	for _, g := range groups {
-		if !g.IsActive() || g.Platform != PlatformOpenAI {
+		if !launcherGroupAllowed(&g) {
 			continue
 		}
 		rate, ok := rates[g.ID]
 		if !ok {
 			rate = g.RateMultiplier
 		}
-		out = append(out, LauncherGroup{g.ID, g.Name, rate * g.PeakMultiplierAt(now), g.IsSubscriptionType()})
+		out = append(out, LauncherGroup{g.ID, launcherTier(g.ID), rate * g.PeakMultiplierAt(now), g.IsSubscriptionType()})
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Rate < out[j].Rate })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
 func launcherHasGroup(groups []LauncherGroup, id int64) bool {
@@ -200,7 +218,7 @@ func launcherHasGroup(groups []LauncherGroup, id int64) bool {
 	}
 	return false
 }
-func (s *APIKeyService) ApproveLauncher(ctx context.Context, uid int64, ticket string, gid int64) error {
+func (s *APIKeyService) ApproveLauncher(ctx context.Context, uid int64, ticket string) error {
 	repo, err := s.launcherRepo()
 	if err != nil {
 		return err
@@ -208,13 +226,6 @@ func (s *APIKeyService) ApproveLauncher(ctx context.Context, uid int64, ticket s
 	id, until, err := s.verifyLauncher("pair", ticket, launcherPairTTL)
 	if err != nil || !validLauncherSecret(id) {
 		return ErrLauncherDenied
-	}
-	groups, err := s.launcherGroups(ctx, uid)
-	if err != nil {
-		return err
-	}
-	if !launcherHasGroup(groups, gid) {
-		return ErrLauncherGroup
 	}
 	u, err := s.userRepo.GetByID(ctx, uid)
 	if err != nil || u == nil || !u.IsActive() {
@@ -228,7 +239,9 @@ func (s *APIKeyService) ApproveLauncher(ctx context.Context, uid int64, ticket s
 		return err
 	}
 	expiry := time.Now().Add(launcherDeviceTTL)
-	key := &APIKey{UserID: uid, Name: "AI Whale · Windows " + launcherCode(ticket), Key: launcherBillingPrefix + marker, Status: StatusActive, GroupID: &gid, ExpiresAt: &expiry}
+	// Browser consent never chooses a billing group. An unbound device
+	// can view its status but cannot get model credentials.
+	key := &APIKey{UserID: uid, Name: "AI Whale · Windows " + launcherCode(ticket), Key: launcherBillingPrefix + marker, Status: StatusActive, ExpiresAt: &expiry}
 	return repo.CreateLauncherDevice(ctx, key, LauncherGrant{ID: id, UserID: uid, Version: resolvedTokenVersion(u), ExpiresAt: expiry}, until)
 }
 func (s *APIKeyService) ExchangeLauncher(ctx context.Context, secret string) (string, error) {
@@ -288,7 +301,7 @@ func (s *APIKeyService) LauncherStatus(ctx context.Context, session string) (*La
 		return nil, err
 	}
 	key, err := s.apiKeyRepo.GetByID(ctx, grant.KeyID)
-	if err != nil || key.UserID != u.ID || key.Key != grant.BillingKey {
+	if err != nil || key == nil || key.UserID != u.ID || key.Key != grant.BillingKey {
 		return nil, ErrLauncherDenied
 	}
 	repo, _ := s.launcherRepo()
@@ -301,7 +314,7 @@ func (s *APIKeyService) LauncherStatus(ctx context.Context, session string) (*La
 		email = string([]rune(local)[0]) + "•••@" + domain
 	}
 	var groupID int64
-	if key.GroupID != nil {
+	if key.GroupID != nil && launcherHasGroup(groups, *key.GroupID) {
 		groupID = *key.GroupID
 	}
 	return &LauncherStatus{Name: u.Username, Email: email, Balance: u.Balance, Today: cost, GroupID: groupID, KeyID: key.ID, ExpiresAt: grant.ExpiresAt, Groups: groups,
@@ -344,9 +357,30 @@ func (s *APIKeyService) LogoutLauncher(ctx context.Context, session string) erro
 	}
 	return s.RevokeLauncher(ctx, grant.UserID, grant.KeyID)
 }
-func (s *APIKeyService) LauncherAccess(ctx context.Context, session string) (string, error) {
-	grant, _, err := s.loadLauncher(ctx, session, 0)
+
+// Resolve the live billing record even if a different process still has an
+// old auth cache after a group change. The normal billing middleware follows.
+func (s *APIKeyService) launcherModelKey(ctx context.Context, grant LauncherGrant, u *User) (*APIKey, error) {
+	key, err := s.apiKeyRepo.GetByKeyForAuth(ctx, grant.BillingKey)
 	if err != nil {
+		return nil, fmt.Errorf("launcher billing: %w", err)
+	}
+	if key == nil || key.ID != grant.KeyID || key.UserID != grant.UserID || key.User == nil || key.User.ID != grant.UserID ||
+		key.GroupID == nil || !launcherGroupAllowed(key.Group) || key.Group.ID != *key.GroupID ||
+		!s.canUserBindGroup(ctx, u, key.Group) || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
+		return nil, ErrLauncherGroup
+	}
+	key.Key = grant.BillingKey
+	s.compileAPIKeyIPRules(key)
+	return key, nil
+}
+
+func (s *APIKeyService) LauncherAccess(ctx context.Context, session string) (string, error) {
+	grant, u, err := s.loadLauncher(ctx, session, 0)
+	if err != nil {
+		return "", err
+	}
+	if _, err = s.launcherModelKey(ctx, grant, u); err != nil {
 		return "", err
 	}
 	repo, _ := s.launcherRepo()
@@ -383,18 +417,13 @@ func (s *APIKeyService) GatewayCredential(ctx context.Context, value, method, pa
 	if err != nil || keyID < 1 {
 		return nil, ErrAPIKeyNotFound
 	}
-	grant, _, err := s.loadLauncher(ctx, "", keyID)
+	grant, u, err := s.loadLauncher(ctx, "", keyID)
 	if err != nil {
 		return nil, ErrAPIKeyNotFound
 	}
-	key, err := s.lookupAPIKeyForAuth(ctx, grant.BillingKey)
-	if err != nil {
-		return nil, fmt.Errorf("launcher billing: %w", err)
-	}
-	if key == nil || key.ID != grant.KeyID || key.UserID != grant.UserID || key.User == nil || key.User.ID != grant.UserID || key.Group == nil || key.GroupID == nil || key.Group.ID != *key.GroupID || key.Group.Platform != PlatformOpenAI {
+	key, err := s.launcherModelKey(ctx, grant, u)
+	if errors.Is(err, ErrLauncherGroup) {
 		return nil, ErrAPIKeyNotFound
 	}
-	key.Key = grant.BillingKey
-	s.compileAPIKeyIPRules(key)
-	return key, nil
+	return key, err
 }

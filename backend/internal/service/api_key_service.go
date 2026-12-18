@@ -873,6 +873,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 			return nil, ErrGroupNotAllowed
 		}
 
+		if strings.HasPrefix(apiKey.Key, launcherBillingPrefix) && !launcherGroupAllowed(group) {
+			return nil, ErrGroupNotAllowed
+		}
 		apiKey.GroupID = req.GroupID
 		fields.GroupID = true
 	}

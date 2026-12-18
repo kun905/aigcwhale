@@ -98,18 +98,17 @@ func (h *APIKeyHandler) LauncherConsent(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Ticket  string `json:"ticket" binding:"required,max=128"`
-		GroupID int64  `json:"group_id"`
+		Ticket string `json:"ticket" binding:"required,max=128"`
 	}
 	if !launcherBody(c, &body) {
 		return
 	}
 	if strings.HasSuffix(c.FullPath(), "/preview") {
-		code, groups, err := h.apiKeyService.LauncherPreview(c.Request.Context(), sub.UserID, body.Ticket)
-		launcherReply(c, gin.H{"code": code, "groups": groups}, err)
+		code, err := h.apiKeyService.LauncherPreview(body.Ticket)
+		launcherReply(c, gin.H{"code": code}, err)
 		return
 	}
-	err := h.apiKeyService.ApproveLauncher(c.Request.Context(), sub.UserID, body.Ticket, body.GroupID)
+	err := h.apiKeyService.ApproveLauncher(c.Request.Context(), sub.UserID, body.Ticket)
 	launcherReply(c, gin.H{"approved": true}, err)
 }
 func (h *APIKeyHandler) LauncherDevices(c *gin.Context) {
