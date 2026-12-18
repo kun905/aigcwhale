@@ -370,7 +370,9 @@ func (s *APIKeyService) GatewayCredential(ctx context.Context, value, method, pa
 	if _, err := s.launcherRepo(); err != nil {
 		return nil, ErrAPIKeyNotFound
 	}
-	if !(method == "POST" && (path == "/v1/responses" || path == "/v1/responses/compact") || method == "GET" && path == "/v1/models") {
+	isResponse := method == "POST" && (path == "/v1/responses" || path == "/v1/responses/compact")
+	isCatalog := method == "GET" && path == "/v1/models"
+	if !isResponse && !isCatalog {
 		return nil, ErrAPIKeyNotFound
 	}
 	id, _, err := s.verifyLauncher("access", token, launcherAccessTTL)
