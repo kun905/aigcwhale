@@ -204,6 +204,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/launcher',
+    name: 'WhaleLauncher',
+    component: () => import('@/views/user/LauncherView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '授权设备' }
+  },
+  {
     path: '/keys',
     name: 'Keys',
     component: () => import('@/views/user/KeysView.vue'),

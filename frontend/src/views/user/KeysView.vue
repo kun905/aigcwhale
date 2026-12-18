@@ -49,6 +49,7 @@
 
       <template #actions>
         <div class="flex justify-end gap-3">
+          <a href="/launcher" class="btn btn-secondary whitespace-nowrap">授权设备</a>
           <button
             @click="loadApiKeys"
             :disabled="loading"
@@ -116,7 +117,8 @@
           </template>
 
           <template #cell-key="{ value, row }">
-            <div class="flex items-center gap-2">
+            <a v-if="value === 'aw-device:managed'" href="/launcher" class="text-sm underline underline-offset-4">启动器专用</a>
+            <div v-else class="flex items-center gap-2">
               <code class="code text-xs">
                 {{ maskApiKey(value) }}
               </code>
@@ -405,6 +407,7 @@
             <div class="flex items-center gap-1">
               <!-- Use Key Button -->
               <button
+                v-if="row.key !== 'aw-device:managed'"
                 @click="openUseKeyModal(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400"
               >
@@ -413,7 +416,7 @@
               </button>
               <!-- Import to CC Switch Button -->
               <button
-                v-if="!publicSettings?.hide_ccs_import_button"
+                v-if="row.key !== 'aw-device:managed' && !publicSettings?.hide_ccs_import_button"
                 @click="importToCcswitch(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/20 dark:hover:text-blue-400"
               >

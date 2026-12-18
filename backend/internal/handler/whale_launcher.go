@@ -1,0 +1,137 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+// No site sign-in endpoint accepts the device session. These handlers never
+// return a website JWT, an API key, or a full user/administrative DTO.
+func launcherReply(c *gin.Context, data any, err error) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
+	switch {
+	case err == nil:
+		response.Success(c, data)
+	case errors.Is(err, service.ErrLauncherPending):
+		response.Success(c, gin.H{"pending": true})
+	case errors.Is(err, service.ErrLauncherDenied):
+		// A failed browser consent must not clear an otherwise valid site JWT.
+		if strings.HasPrefix(c.Request.URL.Path, "/api/v1/user/launcher") {
+			response.Error(c, http.StatusForbidden, "授权链接已失效或设备不可用，请从启动器重新发起。")
+		} else {
+			response.Unauthorized(c, "设备授权已失效，请重新登录。")
+		}
+	case errors.Is(err, service.ErrLauncherGroup), errors.Is(err, service.ErrGroupNotAllowed):
+		response.Forbidden(c, "该分组当前不可用，请刷新后重试。")
+	case errors.Is(err, service.ErrAPIKeyCreateLimited), errors.Is(err, service.ErrAPIKeyCountExceeded):
+		response.Error(c, http.StatusTooManyRequests, "已达到密钥创建上限，请先清理停用的设备密钥或稍后重试。")
+	default:
+		response.Error(c, http.StatusServiceUnavailable, "暂时无法访问设备授权服务，请稍后重试。")
+	}
+}
+func launcherBody(c *gin.Context, v any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	if c.ContentType() != "application/json" || c.ShouldBindJSON(v) != nil {
+		response.BadRequest(c, "请求格式不正确。")
+		return false
+	}
+	return true
+}
+func launcherBearer(c *gin.Context) string {
+	value, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return value
+}
+
+func (h *APIKeyHandler) LauncherStart(c *gin.Context) {
+	pair, err := h.apiKeyService.StartLauncher()
+	launcherReply(c, pair, err)
+}
+func (h *APIKeyHandler) LauncherExchange(c *gin.Context) {
+	var body struct {
+		Secret string `json:"secret" binding:"required"`
+	}
+	if !launcherBody(c, &body) {
+		return
+	}
+	session, err := h.apiKeyService.ExchangeLauncher(c.Request.Context(), body.Secret)
+	launcherReply(c, gin.H{"session": session}, err)
+}
+func (h *APIKeyHandler) LauncherStatus(c *gin.Context) {
+	state, err := h.apiKeyService.LauncherStatus(c.Request.Context(), launcherBearer(c))
+	launcherReply(c, state, err)
+}
+func (h *APIKeyHandler) LauncherGroup(c *gin.Context) {
+	var body struct {
+		GroupID int64 `json:"group_id" binding:"gt=0"`
+	}
+	if !launcherBody(c, &body) {
+		return
+	}
+	err := h.apiKeyService.SwitchLauncherGroup(c.Request.Context(), launcherBearer(c), body.GroupID)
+	launcherReply(c, gin.H{"changed": true}, err)
+}
+func (h *APIKeyHandler) LauncherToken(c *gin.Context) {
+	token, err := h.apiKeyService.LauncherAccess(c.Request.Context(), launcherBearer(c))
+	launcherReply(c, gin.H{"token": token}, err)
+}
+func (h *APIKeyHandler) LauncherLogout(c *gin.Context) {
+	err := h.apiKeyService.LogoutLauncher(c.Request.Context(), launcherBearer(c))
+	launcherReply(c, gin.H{"revoked": true}, err)
+}
+
+// Authenticated, audited web operations only.
+func (h *APIKeyHandler) LauncherConsent(c *gin.Context) {
+	sub, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "请先登录")
+		return
+	}
+	var body struct {
+		Ticket  string `json:"ticket" binding:"required,max=128"`
+		GroupID int64  `json:"group_id"`
+	}
+	if !launcherBody(c, &body) {
+		return
+	}
+	if strings.HasSuffix(c.FullPath(), "/preview") {
+		code, groups, err := h.apiKeyService.LauncherPreview(c.Request.Context(), sub.UserID, body.Ticket)
+		launcherReply(c, gin.H{"code": code, "groups": groups}, err)
+		return
+	}
+	err := h.apiKeyService.ApproveLauncher(c.Request.Context(), sub.UserID, body.Ticket, body.GroupID)
+	launcherReply(c, gin.H{"approved": true}, err)
+}
+func (h *APIKeyHandler) LauncherDevices(c *gin.Context) {
+	sub, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "请先登录")
+		return
+	}
+	list, err := h.apiKeyService.LauncherDevices(c.Request.Context(), sub.UserID)
+	launcherReply(c, list, err)
+}
+func (h *APIKeyHandler) LauncherRevoke(c *gin.Context) {
+	sub, ok := middleware.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "请先登录")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id < 1 {
+		response.BadRequest(c, "设备编号不正确。")
+		return
+	}
+	err = h.apiKeyService.RevokeLauncher(c.Request.Context(), sub.UserID, id)
+	launcherReply(c, gin.H{"revoked": true}, err)
+}

@@ -24,6 +24,22 @@ func RegisterAuthRoutes(
 ) {
 	// 创建速率限制器
 	rateLimiter := middleware.NewRateLimiter(redisClient)
+	// Desktop credentials are distinct from browser JWTs. Limit each operation
+	// individually so a pending browser approval cannot starve token refreshes.
+	if h.APIKey != nil {
+		launcher := v1.Group("/launcher", servermiddleware.BackendModeAuthGuard(settingService))
+		limit := func(name string, n int) gin.HandlerFunc {
+			return rateLimiter.LimitWithOptions("launcher-"+name, n, time.Minute, middleware.RateLimitOptions{
+				FailureMode: middleware.RateLimitFailClose,
+			})
+		}
+		launcher.POST("/start", limit("start", 12), h.APIKey.LauncherStart)
+		launcher.POST("/exchange", limit("exchange", 90), h.APIKey.LauncherExchange)
+		launcher.GET("/status", limit("status", 60), h.APIKey.LauncherStatus)
+		launcher.POST("/group", limit("group", 30), h.APIKey.LauncherGroup)
+		launcher.POST("/token", limit("token", 120), h.APIKey.LauncherToken)
+		launcher.POST("/logout", limit("logout", 20), h.APIKey.LauncherLogout)
+	}
 
 	// 公开接口
 	auth := v1.Group("/auth")
