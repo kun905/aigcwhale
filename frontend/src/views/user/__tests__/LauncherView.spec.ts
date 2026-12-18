@@ -3,9 +3,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import LauncherView from '../LauncherView.vue'
 
 const { get, post, remove, query } = vi.hoisted(() => ({
-  get: vi.fn(), post: vi.fn(), remove: vi.fn(), query: { ticket: '' }
+  get: vi.fn(), post: vi.fn(), remove: vi.fn(), query: { ticket: '', desktop: '' }
 }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query, fullPath: '/launcher?ticket=' + query.ticket + query.desktop }) }))
 vi.mock('@/api/client', () => ({ apiClient: { get, post, delete: remove } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 5, email: 'user@example.test' } }) }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot/></div>' } }))
@@ -14,8 +14,28 @@ describe('AI Whale launcher consent', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     query.ticket = 'signed-test'
+    query.desktop = ''
     get.mockResolvedValue({ data: [] })
     post.mockResolvedValue({ data: { code: 'AB21-CDEF' } })
+  })
+  it('requires a separate explicit approval inside the desktop window', async () => {
+    query.ticket = 'a'.repeat(64) + '.1800000000.' + 'B'.repeat(43)
+    query.desktop = '&desktop=1'
+    const view = mount(LauncherView)
+    await flushPromises()
+    expect(view.find('.launcher-connect').exists()).toBe(true)
+    expect(view.text()).toContain('AB21-CDEF')
+    expect(view.text()).toContain('30 天')
+    expect(view.text()).toContain('user@example.test')
+    expect(view.find('a').exists()).toBe(false)
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('/user/launcher/preview', { ticket: query.ticket })
+    await view.get('.btn-primary').trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('/user/launcher/approve', { ticket: query.ticket })
+    expect(view.text()).toContain('正在连接')
+    expect(get).not.toHaveBeenCalled()
+    view.unmount()
   })
   it('only confirms the device and leaves group selection to the launcher', async () => {
     const view = mount(LauncherView)

@@ -13,6 +13,7 @@ import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
 import { resolveRouteDocumentTitle } from './title'
+import { launcherReturnPath } from '@/features/whale-console/launcherLogin'
 
 /**
  * Route definitions with lazy loading
@@ -853,6 +854,12 @@ router.beforeEach(async (to, _from, next) => {
       // (they are blocked from all protected routes, so redirecting would cause a loop)
       if (appStore.backendModeEnabled && !authStore.isAdmin) {
         next()
+        return
+      }
+      // A login in another tab may have restored the session while consent was pending.
+      const pairing = to.path === '/login' && launcherReturnPath(to.query.redirect)
+      if (pairing) {
+        next(pairing)
         return
       }
       // Admin users go to admin dashboard, regular users go to user dashboard

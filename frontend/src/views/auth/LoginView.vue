@@ -1,8 +1,12 @@
 <template>
-  <AuthLayout>
-    <div class="space-y-6">
+  <component :is="desktopLogin ? LauncherShell : AuthLayout">
+    <div :class="desktopLogin ? 'connect-login' : 'space-y-6'">
       <!-- Title -->
-      <div class="text-center">
+      <div v-if="desktopLogin">
+        <h2 class="connect-title">登录 AI Whale</h2>
+        <p class="connect-copy">使用中转站邮箱和密码，登录后核对本机配对码。</p>
+      </div>
+      <div v-else class="text-center">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
           {{ t('auth.welcomeBack') }}
         </h2>
@@ -11,7 +15,7 @@
         </p>
       </div>
       <!-- Login Form -->
-      <form @submit.prevent="handleLogin" class="space-y-5">
+      <form :class="{ 'space-y-5': !desktopLogin }" @submit.prevent="handleLogin">
         <!-- Email Input -->
         <div>
           <label for="email" class="input-label">
@@ -69,7 +73,7 @@
           <div class="mt-1 flex items-center justify-between">
             <span></span>
             <router-link
-              v-if="passwordResetEnabled && !backendModeEnabled"
+              v-if="!desktopLogin && passwordResetEnabled && !backendModeEnabled"
               to="/forgot-password"
               class="text-sm font-medium text-primary-600 transition-colors hover:text-primary-500 dark:text-primary-400 dark:hover:text-primary-300"
             >
@@ -124,7 +128,7 @@
             ></path>
           </svg>
           <Icon v-else name="login" size="md" class="mr-2" />
-          {{ isLoading ? t('auth.signingIn') : t('auth.signIn') }}
+          {{ isLoading ? t('auth.signingIn') : desktopLogin ? '登录并继续' : t('auth.signIn') }}
         </button>
 
         <LoginAgreementPrompt
@@ -139,7 +143,7 @@
           @open="showAgreementModal = true"
         />
 
-        <div v-if="showPasskeyLogin || showOAuthLogin" class="space-y-3 pt-1">
+        <div v-if="!desktopLogin && (showPasskeyLogin || showOAuthLogin)" class="space-y-3 pt-1">
           <div class="flex items-center gap-3">
             <div class="h-px flex-1 bg-gray-200 dark:bg-dark-700"></div>
             <span class="text-xs text-gray-500 dark:text-dark-400">
@@ -197,7 +201,7 @@
     </div>
 
     <!-- Footer -->
-    <template v-if="!backendModeEnabled && publicSettingsLoaded && registrationEnabled" #footer>
+    <template v-if="!desktopLogin && !backendModeEnabled && publicSettingsLoaded && registrationEnabled" #footer>
       <p class="text-gray-500 dark:text-dark-400">
         {{ t('auth.dontHaveAccount') }}
         <router-link
@@ -208,7 +212,7 @@
         </router-link>
       </p>
     </template>
-  </AuthLayout>
+  </component>
 
   <!-- 2FA Modal -->
   <TotpLoginModal
@@ -226,6 +230,8 @@ import { computed, ref, reactive, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { AuthLayout } from '@/components/layout'
+import LauncherShell from '@/features/whale-console/LauncherShell.vue'
+import { isEmbeddedLauncher } from '@/features/whale-console/launcherLogin'
 import LinuxDoOAuthSection from '@/components/auth/LinuxDoOAuthSection.vue'
 import DingTalkOAuthSection from '@/components/auth/DingTalkOAuthSection.vue'
 import OidcOAuthSection from '@/components/auth/OidcOAuthSection.vue'
@@ -258,6 +264,7 @@ const LOGIN_AGREEMENT_STORAGE_KEY = 'sub2api_login_agreement_consent'
 // ==================== Router & Stores ====================
 
 const router = useRouter()
+const desktopLogin = computed(() => isEmbeddedLauncher(router.currentRoute.value.query.redirect))
 const authStore = useAuthStore()
 const appStore = useAppStore()
 
@@ -600,7 +607,7 @@ async function handleLogin(): Promise<void> {
 
     // Show success toast
     clearAllAffiliateReferralCodes()
-    appStore.showSuccess(t('auth.loginSuccess'))
+    if (!desktopLogin.value) appStore.showSuccess(t('auth.loginSuccess'))
 
     // Redirect to dashboard or intended route
     const redirectTo = (router.currentRoute.value.query.redirect as string) || '/dashboard'
@@ -710,7 +717,7 @@ async function handle2FAVerify(code: string): Promise<void> {
     // Close modal and show success
     show2FAModal.value = false
     clearAllAffiliateReferralCodes()
-    appStore.showSuccess(t('auth.loginSuccess'))
+    if (!desktopLogin.value) appStore.showSuccess(t('auth.loginSuccess'))
 
     // Redirect to dashboard or intended route
     const redirectTo = (router.currentRoute.value.query.redirect as string) || '/dashboard'

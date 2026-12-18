@@ -330,6 +330,34 @@ describe('API Client', () => {
   // --- 401 Token 刷新 ---
 
   describe('401 Token 刷新', () => {
+    it.each([false, true])('设备配对过期登录时保留同一张授权单，刷新令牌存在 %s', async withRefresh => {
+      const old = window.location
+      const ticket = 'a'.repeat(64) + '.1800000000.' + 'B'.repeat(43)
+      const search = '?ticket=' + ticket + '&desktop=1'
+      const path = '/launcher' + search
+      Object.defineProperty(window, 'location', {
+        value: { ...old, pathname: '/launcher', search, href: path }, writable: true,
+      })
+      try {
+        localStorage.setItem('auth_token', 'expired-token')
+        if (withRefresh) {
+          localStorage.setItem('refresh_token', 'expired-refresh')
+          const refresh = await import('../tokenRefresh')
+          vi.spyOn(refresh, 'refreshAuthTokens').mockRejectedValueOnce({ response: { status: 401 } })
+        }
+        apiClient.defaults.adapter = vi.fn().mockRejectedValue({
+          response: { status: 401, data: { code: 'TOKEN_EXPIRED' } },
+          config: { url: '/user/launcher/preview', headers: { Authorization: 'Bearer expired-token' } },
+          code: 'ERR_BAD_REQUEST',
+        })
+        await expect(apiClient.post('/user/launcher/preview')).rejects.toBeDefined()
+        expect(window.location.href).toBe('/login?redirect=' + encodeURIComponent(path))
+        expect(localStorage.getItem('auth_token')).toBeNull()
+      } finally {
+        Object.defineProperty(window, 'location', { value: old, writable: true })
+      }
+    })
+
     it('无 refresh_token 时 401 清除 localStorage', async () => {
       localStorage.setItem('auth_token', 'expired-token')
       // 不设置 refresh_token

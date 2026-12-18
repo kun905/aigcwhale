@@ -12,9 +12,12 @@ import { updateFavicon } from '@/utils/branding'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 import { provideWhaleConsole } from '@/features/whale-console/useWhaleConsole'
+import { isEmbeddedLauncher } from '@/features/whale-console/launcherLogin'
 
 const router = useRouter()
 const route = useRoute()
+const embeddedPairing = computed(() => isEmbeddedLauncher(route.fullPath) ||
+  (route.path === '/login' && isEmbeddedLauncher(route.query.redirect)))
 const appStore = useAppStore()
 const authStore = useAuthStore()
 provideWhaleConsole(authStore)
@@ -167,6 +170,6 @@ onMounted(async () => {
   <NavigationProgress />
   <RouterView />
   <Toast />
-  <AnnouncementPopup />
+  <AnnouncementPopup v-if="!embeddedPairing" />
   <AdminComplianceDialog />
 </template>
