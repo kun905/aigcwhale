@@ -43,8 +43,8 @@ body:has(.wh-theme) {
   backdrop-filter: none;
   box-shadow: none;
 }
-.wh-theme .wh-classic-left p { display: none; }
-.wh-theme .wh-classic-left h1 { color: var(--wh-ink); letter-spacing: -.025em; }
+.wh-theme .wh-header-left p { display: none; }
+.wh-theme .wh-header-left h1 { color: var(--wh-ink); letter-spacing: -.025em; }
 .wh-theme .wh-tools { gap: 6px; }
 .wh-theme .wh-tools .wh-wallet { background: transparent; padding-inline: 8px; }
 .wh-theme .wh-wallet > :is(svg,span:first-of-type) { color: var(--wh-sub); font-weight: 500; }

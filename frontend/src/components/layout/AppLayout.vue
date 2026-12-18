@@ -12,7 +12,7 @@
       :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64']"
     >
       <!-- Header -->
-      <AppHeader :switch-locked="switchLocked" @theme="sidebar?.toggleTheme()" />
+      <AppHeader @theme="sidebar?.toggleTheme()" />
 
       <!-- Main Content -->
       <main class="p-4 md:p-6 lg:p-8">
@@ -34,7 +34,6 @@ import { useOnboardingStore } from '@/stores/onboarding'
 import AppSidebar from './AppSidebar.vue'
 import AppHeader from './AppHeader.vue'
 
-defineProps<{ switchLocked?: boolean }>()
 const { enabled } = useWhaleConsole()
 const sidebar = ref<InstanceType<typeof AppSidebar> | null>(null)
 const appStore = useAppStore()

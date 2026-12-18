@@ -1,5 +1,5 @@
 <template>
-  <AppLayout :switch-locked="showCreateModal || showEditModal || showBulkEditModal || showBalanceModal || showDeleteDialog">
+  <AppLayout>
     <TablePageLayout>
       <!-- Single Row: Search, Filters, and Actions -->
       <template #filters>

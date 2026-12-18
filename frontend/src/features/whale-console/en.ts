@@ -1,9 +1,6 @@
 import type zh from './zh'
 
 export default {
-  enter: 'Try unified theme',
-  leave: 'Classic UI',
-  switchingLocked: 'Finish the current action before switching interfaces',
   workspace: 'Workspace',
   management: 'Management',
   subscriptionAccount: 'Subscription account',

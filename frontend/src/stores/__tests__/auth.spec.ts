@@ -64,75 +64,50 @@ describe('useAuthStore', () => {
     vi.useRealTimers()
   })
 
-  describe('console opt-in', () => {
-    it('ignores cached admin preferences when the server confirms a regular user', async () => {
+  describe('unified console', () => {
+    it('restores the theme immediately but waits for confirmed identity before showing orders', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
       localStorage.setItem('auth_token', 'test-session')
       localStorage.setItem('auth_user', JSON.stringify(fakeAdminUser))
-      localStorage.setItem('aiwhale.console.v1.admin.2', 'modern')
-      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: fakeAdminUser.id } })
+      localStorage.setItem('aiwhale.console.v1.admin.2', 'classic')
+      mockGetCurrentUser.mockResolvedValueOnce({ data: fakeUser })
       store.checkAuth()
-      expect(ui.allowed.value).toBe(false)
+      expect(ui.enabled.value).toBe(true)
+      expect(store.confirmedConsoleId).toBeNull()
       await Promise.resolve()
       await Promise.resolve()
-      expect(store.user?.role).toBe('user')
-      expect(ui.allowed.value).toBe(true)
-      expect(ui.enabled.value).toBe(false)
+      expect(store.confirmedConsoleId).toBe(fakeUser.id)
+      expect(ui.enabled.value).toBe(true)
       expect(store.isAdmin).toBe(false)
     })
 
-    it('defaults to classic, persists by admin, and clears the admin preference from view on role change', async () => {
+    it.each([fakeUser, fakeAdminUser])('uses the same UI for $role with or without an old preference', async user => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
-      const signIn = async (id: number) => {
-        mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: { ...fakeAdminUser, id } })
-        await store.login({ email: fakeAdminUser.email, password: 'fixture' })
+      expect(ui.enabled.value).toBe(false)
+      expect(ui).not.toHaveProperty('toggle')
+      for (const preference of [null, 'classic', 'modern']) {
+        if (preference) localStorage.setItem(`aiwhale.console.v1.${user.role}.${user.id}`, preference)
+        mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user })
+        await store.login({ email: user.email, password: 'fixture' })
+        expect(ui.enabled.value).toBe(true)
+        expect(store.isAdmin).toBe(user.role === 'admin')
+        expect(store.confirmedConsoleId).toBe(user.id)
+        await store.logout()
+        expect(ui.enabled.value).toBe(false)
+        expect(store.confirmedConsoleId).toBeNull()
       }
-      await signIn(2)
-      expect(ui.allowed.value).toBe(true)
-      expect(ui.enabled.value).toBe(false)
-      ui.toggle()
-      expect(ui.enabled.value).toBe(true)
-      await store.logout()
-      expect(ui.enabled.value).toBe(false)
-      await signIn(3)
-      expect(ui.enabled.value).toBe(false)
-      await signIn(2)
-      expect(ui.enabled.value).toBe(true)
-      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 2 } })
-      await store.refreshUser()
-      expect(ui.allowed.value).toBe(true)
-      expect(ui.enabled.value).toBe(false)
     })
 
-    it('keeps opt-in choices private to each active user without granting admin access', async () => {
+    it('stops showing account data after deactivation', async () => {
       const store = useAuthStore()
       const ui = createConsoleMode(store)
-      const login = async (id: number) => {
-        mockLogin.mockResolvedValueOnce({ ...fakeAuthResponse, user: { ...fakeUser, id } })
-        await store.login({ email: fakeUser.email, password: 'fixture' })
-      }
-      for (const id of [5, 6, 731]) {
-        await login(id)
-        expect(store.isAdmin).toBe(false)
-        expect(ui.allowed.value).toBe(true)
-        expect(ui.enabled.value).toBe(false)
-        ui.toggle()
-        expect(ui.enabled.value).toBe(true)
-        expect(store.isAdmin).toBe(false)
-        await store.logout()
-        expect(ui.allowed.value).toBe(false)
-      }
-      await login(6)
-      expect(ui.enabled.value).toBe(true)
-      ui.toggle()
-      await store.logout()
-      await login(5)
-      expect(ui.enabled.value).toBe(true)
-      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, id: 5, status: 'disabled' } })
+      mockLogin.mockResolvedValueOnce(fakeAuthResponse)
+      await store.login({ email: fakeUser.email, password: 'fixture' })
+      mockGetCurrentUser.mockResolvedValueOnce({ data: { ...fakeUser, status: 'disabled' } })
       await store.refreshUser()
-      expect(ui.allowed.value).toBe(false)
+      expect(store.confirmedConsoleId).toBeNull()
       expect(ui.enabled.value).toBe(false)
     })
 

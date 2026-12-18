@@ -1,5 +1,5 @@
 <template>
-  <AppLayout :switch-locked="showDetailDialog || showRefundDialog || refundSubmitting">
+  <AppLayout>
     <div class="space-y-4">
       <!-- Filters -->
       <div class="card p-4">

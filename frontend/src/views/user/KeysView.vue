@@ -1,5 +1,5 @@
 <template>
-  <AppLayout :switch-locked="submitting || showCreateModal || showEditModal || showBulkEditModal || showUseKeyModal || showDeleteDialog || !!pendingCcsRow">
+  <AppLayout>
     <TablePageLayout class="wh-keys">
       <template #filters>
         <div class="flex flex-col gap-3">

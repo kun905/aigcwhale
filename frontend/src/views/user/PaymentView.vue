@@ -1,5 +1,5 @@
 <template>
-  <AppLayout :switch-locked="loading || submitting || paymentPhase === 'paying' || !!selectedPlan || showRenewalModal">
+  <AppLayout>
     <div class="mx-auto max-w-4xl space-y-6" :class="{ 'wh-purchase': modern && paymentPhase === 'select' }">
       <div v-if="loading" class="flex items-center justify-center py-20">
         <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
@@ -42,7 +42,7 @@
             <p class="text-gray-500 dark:text-gray-400">{{ t('payment.billingUnavailable') }}</p>
           </div>
           <div v-else :class="modern ? 'wh-payment-grid' : 'space-y-6'">
-            <BalanceOverview v-if="modern" :key="user?.id" :subscription="activeTab === 'subscription'" />
+            <BalanceOverview v-if="modern && user && authStore.confirmedConsoleId === user.id" :key="user?.id" :subscription="activeTab === 'subscription'" />
             <div :class="modern ? 'wh-pay-fields' : 'space-y-6'">
           <!-- Top-up Tab -->
           <template v-if="activeTab === 'recharge'">

@@ -2,7 +2,7 @@
   <header class="glass sticky top-0 z-30 border-b border-gray-200/50 dark:border-dark-700/50">
     <div class="flex h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6" :class="{ 'wh-header': enabled }">
       <!-- Left: Mobile Menu Toggle + Page Title -->
-      <div class="flex shrink-0 items-center gap-2 sm:gap-4" :class="{ 'wh-classic-left': allowed }">
+      <div class="flex shrink-0 items-center gap-2 sm:gap-4" :class="{ 'wh-header-left': enabled }">
         <button
           @click="toggleMobileSidebar"
           class="btn-ghost btn-icon lg:hidden"
@@ -22,20 +22,7 @@
       </div>
 
       <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
-      <div class="flex min-w-0 items-center gap-1 sm:gap-3" :class="{ 'wh-tools': enabled, 'wh-classic-tools': allowed }">
-        <button
-          v-if="allowed"
-          type="button"
-          data-testid="whale-ui-switch"
-          class="wh-version-switch"
-          :disabled="switchLocked"
-          :aria-pressed="enabled"
-          :title="switchLocked ? t('whale.switchingLocked') : t(enabled ? 'whale.leave' : 'whale.enter')"
-          @click="toggle"
-        >
-          <Icon name="swap" size="sm" />
-          {{ t(enabled ? 'whale.leave' : 'whale.enter') }}
-        </button>
+      <div class="flex min-w-0 items-center gap-1 sm:gap-3" :class="{ 'wh-tools': enabled }">
         <button v-if="enabled" type="button" class="wh-icon hidden sm:inline-flex" :aria-label="t('nav.lightMode') + ' / ' + t('nav.darkMode')" @click="$emit('theme')">
           <Icon name="moon" size="md" class="dark:hidden" />
           <Icon name="sun" size="md" class="hidden dark:block" />
@@ -74,7 +61,7 @@
         <LocaleSwitcher />
 
         <!-- Subscription Progress (for users with active subscriptions; not mounted at all when the feature is off) -->
-        <div v-if="user && subscriptionFeatureEnabled" :class="allowed ? 'wh-subscription-slot' : 'contents'">
+        <div v-if="user && subscriptionFeatureEnabled" :class="enabled ? 'wh-subscription-slot' : 'contents'">
           <SubscriptionProgressMini />
         </div>
 
@@ -292,10 +279,9 @@ import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveRouteMetaKeys } from '@/router/title'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 
-defineProps<{ switchLocked?: boolean }>()
 defineEmits<{ theme: [] }>()
 const desktop = useMediaQuery('(min-width: 1024px)')
-const { allowed, enabled, toggle } = useWhaleConsole()
+const { enabled } = useWhaleConsole()
 const router = useRouter()
 const route = useRoute()
 const { t } = useI18n()
@@ -424,45 +410,20 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.wh-version-switch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 6px 11px;
-  background: #1d1d1f;
-  color: white;
-  font-weight: 550;
-  font-size: 13px;
-  border-radius: 9px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.wh-version-switch:disabled { opacity: .55; cursor: wait; }
-:global(.dark .wh-classic-tools .wh-version-switch) { background: #efefef; color: #171717; }
-.wh-version-switch[aria-pressed=true] {
-  background: var(--wh-surface, #f0f0f0);
-  color: var(--wh-ink, #222);
-  border: 1px solid var(--wh-edge, #ddd);
-}
 @media (max-width: 1279px) {
-  .wh-classic-left { flex-shrink: 1; min-width: 0; }
-  .wh-classic-left p { display: none; }
-  .wh-classic-tools { gap: 6px; }
-  .wh-classic-tools a span { display: none; }
+  .wh-header-left { flex-shrink: 1; min-width: 0; }
+  .wh-header-left p { display: none; }
+  .wh-tools { gap: 6px; }
+  .wh-tools a span { display: none; }
 }
 @media (max-width: 767px) {
   .wh-subscription-slot { display: none; }
-  .wh-version-switch { font-size: 12px; padding-inline: 8px; gap: 4px; min-height: 36px; }
 }
 @media (max-width: 410px) {
-  .wh-version-switch svg { display: none; }
-  .wh-classic-tools { gap: 2px; }
+  .wh-tools { gap: 2px; }
 }
 @media (max-width: 374px) {
-  .wh-classic-tools .wh-version-switch { padding-inline: 5px; }
-  .wh-classic-tools > a { padding-inline: 3px; }
+  .wh-tools > a { padding-inline: 3px; }
 }
 .dropdown-enter-active,
 .dropdown-leave-active {

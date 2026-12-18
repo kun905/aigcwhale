@@ -74,7 +74,7 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
-// Only server-confirmed accounts may opt in. Role permissions are independent.
+// Only server-confirmed accounts may load the console order history.
 function consoleParticipant(profile: Pick<User, 'id' | 'role' | 'status'>) {
   if (profile.role === 'admin') return profile.id
   return profile.role === 'user' && profile.status === 'active' ? profile.id : null
@@ -84,7 +84,7 @@ export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
   const user = ref<User | null>(null)
-  // Cached profile data may be stale. Only a server-confirmed role can opt in.
+  // Cached profile data may be stale. Wait for confirmation before loading order history.
   const confirmedConsoleId = ref<number | null>(null)
   let sessionRevision = 0
   const token = ref<string | null>(null)
