@@ -26,6 +26,9 @@ describe('AI Whale launcher consent', () => {
     expect(view.find('.launcher-connect').exists()).toBe(true)
     expect(view.text()).toContain('AB21-CDEF')
     expect(view.text()).toContain('30 天')
+    expect(view.text()).toContain('另行开启生图后才会创建独立图片密钥')
+    expect(view.text()).toContain('与对话共用账户余额')
+    expect(view.text()).toContain('撤销设备会同时停用两把密钥')
     expect(view.text()).toContain('user@example.test')
     expect(view.find('a').exists()).toBe(false)
     expect(post).toHaveBeenCalledTimes(1)
@@ -41,6 +44,9 @@ describe('AI Whale launcher consent', () => {
     const view = mount(LauncherView)
     await flushPromises()
     expect(view.text()).toContain('AB21-CDEF')
+    expect(view.text()).toContain('另行开启生图后才会在本账号创建独立图片密钥')
+    expect(view.text()).toContain('与对话共用账户余额')
+    expect(view.text()).toContain('已开始的请求仍可能结算')
     expect(view.text()).toContain('user@example.test')
     expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith('/user/launcher/preview', { ticket: 'signed-test' })
@@ -67,6 +73,28 @@ describe('AI Whale launcher consent', () => {
     expect(view.find('.btn-primary').exists()).toBe(false)
     view.unmount()
   })
+  it('only displays explicitly returned image access per device', async () => {
+    query.ticket = ''
+    const sample = { name: 'Windows', connected: true, expires_at: '2027-02-01T12:00:00Z' }
+    get.mockResolvedValue({ data: [
+      { ...sample, id: 1, image_enabled: true },
+      { ...sample, id: 2, image_enabled: false },
+      { ...sample, id: 3 },
+      { ...sample, id: 4, image_enabled: 'false' }
+    ] })
+    const view = mount(LauncherView)
+    await flushPromises()
+    const rows = view.findAll('article')
+    expect(rows[0].text()).toContain('生图已开启')
+    expect(rows[1].text()).toContain('生图未开启')
+    expect(rows[2].text()).not.toContain('生图')
+    expect(rows[3].text()).not.toContain('生图')
+    get.mockRejectedValueOnce(new Error('offline'))
+    await view.get('section button').trigger('click')
+    await flushPromises()
+    expect(view.text()).not.toContain('生图已开启')
+    view.unmount()
+  })
   it('shows only device management without a ticket and confirms revocation', async () => {
     query.ticket = ''
     get.mockResolvedValue({ data: [{ id: 27, name: 'Windows', expires_at: '2027-02-01T12:00:00Z' }] })
@@ -75,6 +103,7 @@ describe('AI Whale launcher consent', () => {
     expect(post).not.toHaveBeenCalled()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     await view.get('article button').trigger('click')
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('图片密钥将同时停用，已开始的请求仍可能结算'))
     expect(remove).not.toHaveBeenCalled()
     await view.get('article button').trigger('click')
     expect(remove).toHaveBeenCalledWith('/user/launcher/devices/27')

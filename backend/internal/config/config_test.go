@@ -124,6 +124,16 @@ func TestLoadDefaultMinOutputTokens(t *testing.T) {
 	require.Equal(t, 128, cfg.Gateway.MinOutputTokens)
 }
 
+func TestLauncherImageConfigFromEnv(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("LAUNCHER_IMAGE_GROUP_ID", "14")
+	t.Setenv("LAUNCHER_IMAGE_MODELS", "gpt-image-2,gpt-image-2.5-sunburst")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.EqualValues(t, 14, cfg.LauncherImage.GroupID)
+	require.Equal(t, "gpt-image-2,gpt-image-2.5-sunburst", cfg.LauncherImage.Models)
+}
+
 func TestLoadMinOutputTokensFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("GATEWAY_MIN_OUTPUT_TOKENS", "16")

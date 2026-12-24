@@ -68,6 +68,26 @@ func TestImageTaskServiceLifecycleAndOwnership(t *testing.T) {
 	require.NotNil(t, completed.CompletedAt)
 }
 
+func TestImageTaskLauncherStorageDisabledDuringExecution(t *testing.T) {
+	ctx := context.Background()
+	store := &imageTaskMemoryStore{}
+	enabled := true
+	svc := NewImageTaskServiceWithResolver(store, func() (*ImageResultUploader, bool) {
+		if enabled {
+			return &ImageResultUploader{}, true
+		}
+		return nil, false
+	}, time.Hour, time.Minute)
+	require.True(t, svc.Enabled())
+	task, err := svc.Create(ctx, ImageTaskOwner{UserID: 7, APIKeyID: 9})
+	require.NoError(t, err)
+	enabled = false
+	require.NoError(t, svc.CompleteLauncherImage(ctx, task.ID, http.StatusOK, json.RawMessage(`{"data":[{"b64_json":"YWJj"}]}`)))
+	require.Equal(t, ImageTaskStatusFailed, store.task.Status)
+	require.Empty(t, store.task.Result)
+	require.Contains(t, string(store.task.Error), "check usage")
+}
+
 func TestImageTaskServiceInvalidResultBecomesFailed(t *testing.T) {
 	store := &imageTaskMemoryStore{}
 	svc := NewImageTaskServiceWithOptions(store, time.Hour, time.Minute)

@@ -804,6 +804,14 @@ api_key_auth_cache:
     capacity: 16384
 
 # =============================================================================
+# AI Whale launcher images. Both values are required, plus async image storage.
+# 启动器独立图片分组，默认关闭。只指定已有的 OpenAI 标准余额生图组。
+# 示例模型列表 gpt-image-2,gpt-image-2.5-sunburst,gpt-image-2.5-flare
+launcher_image:
+  group_id: 0
+  models: ""
+
+# =============================================================================
 # API Key Creation Limits
 # 用户创建 API Key 的防滥用限制（0 表示不限制）
 # =============================================================================

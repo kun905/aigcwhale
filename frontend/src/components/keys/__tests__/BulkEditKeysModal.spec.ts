@@ -12,10 +12,10 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => `${key} ${JSON.stringify(params ?? {})}` })
 }))
 
-const mountModal = () => mount(BulkEditKeysModal, {
+const mountModal = (includeLauncherImage = false) => mount(BulkEditKeysModal, {
   props: {
     show: true,
-    selectedKeys: [{ id: 1, name: 'First' }, { id: 2, name: 'Second' }],
+    selectedKeys: [{ id: 1, name: 'First' }, { id: 2, name: 'Second', launcher_image: includeLauncherImage }],
     groups: [{ id: 7, name: 'Available group' }] as Group[]
   },
   global: {
@@ -42,6 +42,18 @@ describe('BulkEditKeysModal', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     bulkUpdate.mockResolvedValue({ succeededIds: [1, 2], failures: [] })
+  })
+
+  it('blocks group edits for a mixed selection but leaves quota edits available', async () => {
+    const wrapper = mountModal(true)
+    expect(wrapper.find('[data-test="enable-group"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('启动器图片密钥')
+    await wrapper.get('[data-test="enable-quota"]').setValue(true)
+    await wrapper.get('[data-test="quota-input"]').setValue('10')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(bulkUpdate).toHaveBeenCalledWith([1, 2], { quota: 10 })
+    wrapper.unmount()
   })
 
   it('requires an explicit field choice and sends only that field', async () => {

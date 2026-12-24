@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,6 +33,8 @@ func launcherReply(c *gin.Context, data any, err error) {
 		}
 	case errors.Is(err, service.ErrLauncherGroup), errors.Is(err, service.ErrGroupNotAllowed):
 		response.Forbidden(c, "该分组当前不可用，请刷新后重试。")
+	case errors.Is(err, service.ErrLauncherImageUnavailable):
+		response.Error(c, http.StatusServiceUnavailable, "生图服务暂不可用，对话功能不受影响。")
 	case errors.Is(err, service.ErrAPIKeyCreateLimited), errors.Is(err, service.ErrAPIKeyCountExceeded):
 		response.Error(c, http.StatusTooManyRequests, "已达到密钥创建上限，请先清理停用的设备密钥或稍后重试。")
 	default:
@@ -69,8 +73,70 @@ func (h *APIKeyHandler) LauncherExchange(c *gin.Context) {
 }
 func (h *APIKeyHandler) LauncherStatus(c *gin.Context) {
 	state, err := h.apiKeyService.LauncherStatus(c.Request.Context(), launcherBearer(c))
+	if err == nil && state.Image != nil {
+		img := state.Image
+		img.Available = img.Available && h.imageTasks.LauncherImagesReady()
+		img.CanSubmit = img.CanSubmit && img.Available
+		img.CanPoll = img.CanPoll && h.imageTasks.Pollable()
+	}
 	launcherReply(c, state, err)
 }
+
+func ProvideAPIKeyHandler(keys *service.APIKeyService, tasks *service.ImageTaskService) *APIKeyHandler {
+	h := NewAPIKeyHandler(keys)
+	h.imageTasks = tasks
+	return h
+}
+
+// Allow exactly one explicit boolean. In particular, a second "enabled"
+// field cannot silently override the first one and provision a paid key.
+func launcherImageSwitch(c *gin.Context) (bool, bool) {
+	if c.ContentType() != "application/json" {
+		return false, false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 2048))
+	for _, want := range []any{json.Delim('{'), "enabled"} {
+		if got, err := decoder.Token(); err != nil || got != want {
+			return false, false
+		}
+	}
+	value, err := decoder.Token()
+	enabled, ok := value.(bool)
+	if err != nil || !ok {
+		return false, false
+	}
+	if end, err := decoder.Token(); err != nil || end != json.Delim('}') {
+		return false, false
+	}
+	_, err = decoder.Token()
+	return enabled, err == io.EOF
+}
+
+func (h *APIKeyHandler) LauncherImage(c *gin.Context) {
+	enabled, ok := launcherImageSwitch(c)
+	if !ok {
+		response.BadRequest(c, "请明确选择开启或关闭生图。")
+		return
+	}
+	if enabled && !h.imageTasks.LauncherImagesReady() {
+		launcherReply(c, nil, service.ErrLauncherImageUnavailable)
+		return
+	}
+	err := h.apiKeyService.SetLauncherImageEnabled(c.Request.Context(), launcherBearer(c), enabled)
+	launcherReply(c, gin.H{"enabled": enabled}, err)
+}
+
+func (h *APIKeyHandler) LauncherImageToken(c *gin.Context) {
+	// A token can still be renewed to poll previously accepted tasks while
+	// storage is disabled. Submit independently checks storage availability.
+	if !h.imageTasks.Pollable() {
+		launcherReply(c, nil, service.ErrLauncherImageUnavailable)
+		return
+	}
+	token, err := h.apiKeyService.LauncherImageAccess(c.Request.Context(), launcherBearer(c))
+	launcherReply(c, gin.H{"token": token}, err)
+}
+
 func (h *APIKeyHandler) LauncherGroup(c *gin.Context) {
 	var body struct {
 		GroupID int64 `json:"group_id" binding:"gt=0"`

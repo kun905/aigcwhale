@@ -21,6 +21,7 @@ import (
 // APIKeyHandler handles API key-related requests
 type APIKeyHandler struct {
 	apiKeyService *service.APIKeyService
+	imageTasks    *service.ImageTaskService
 }
 
 // NewAPIKeyHandler creates a new APIKeyHandler

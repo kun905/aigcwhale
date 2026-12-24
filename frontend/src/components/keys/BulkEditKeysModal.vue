@@ -16,7 +16,10 @@
       </div>
 
       <fieldset :disabled="submitting" class="space-y-5">
-        <div class="space-y-2">
+        <p v-if="groupLocked" class="text-sm text-gray-500 dark:text-gray-400">
+          已选密钥包含启动器图片密钥。如需修改分组，请先取消选中图片密钥。
+        </p>
+        <div v-else class="space-y-2">
           <label class="flex items-center gap-2 text-sm font-medium">
             <input v-model="enabled.group_id" type="checkbox" class="checkbox" data-test="enable-group" />
             {{ t('keys.groupLabel') }}
@@ -157,7 +160,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import type { ApiKey, Group, UpdateApiKeyRequest } from '@/types'
 
-type SelectedKey = Pick<ApiKey, 'id' | 'name'>
+type SelectedKey = Pick<ApiKey, 'id' | 'name' | 'launcher_image'>
 type LimitField = 'quota' | 'rate_limit_5h' | 'rate_limit_1d' | 'rate_limit_7d'
 type IPField = 'ip_whitelist' | 'ip_blacklist'
 type EditableField = LimitField | IPField | 'group_id' | 'status' | 'expires_at'
@@ -176,6 +179,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const submitting = ref(false)
 const pendingKeys = ref<SelectedKey[]>([])
+const groupLocked = computed(() => pendingKeys.value.some((key) => key.launcher_image))
 const failures = ref<Array<{ id: number; name: string; message: string }>>([])
 const enabled = reactive<Record<EditableField, boolean>>({
   group_id: false,
@@ -235,7 +239,7 @@ const canSubmit = computed(() =>
 
 watch(() => props.show, (show) => {
   if (!show) return
-  pendingKeys.value = props.selectedKeys.map(({ id, name }) => ({ id, name }))
+  pendingKeys.value = props.selectedKeys.map(({ id, name, launcher_image }) => ({ id, name, launcher_image }))
   failures.value = []
   for (const field of Object.keys(enabled) as EditableField[]) enabled[field] = false
   for (const { key } of limitFields) limits[key] = ''
@@ -258,7 +262,7 @@ const errorMessage = (error: unknown): string => {
 const submit = async () => {
   if (!canSubmit.value) return
   const updates: UpdateApiKeyRequest = {}
-  if (enabled.group_id) updates.group_id = groupId.value
+  if (enabled.group_id && !groupLocked.value) updates.group_id = groupId.value
   if (enabled.status) updates.status = status.value
   for (const { key } of limitFields) {
     if (enabled[key]) updates[key] = Number(limits[key])

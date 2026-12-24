@@ -28,6 +28,11 @@ func IsWindowExpired(windowStart *time.Time, duration time.Duration) bool {
 }
 
 type APIKey struct {
+	// Set only by the launcher image verifier, never loaded from the API key cache.
+	LauncherImage          bool     `json:"-"`
+	LauncherImageModels    []string `json:"-"`
+	LauncherImageExclusive bool     `json:"-"`
+
 	ID          int64
 	UserID      int64
 	Key         string

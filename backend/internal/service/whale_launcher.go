@@ -37,6 +37,7 @@ var (
 )
 
 type LauncherGrant struct {
+	ImageEnabled           bool
 	ID                     string
 	UserID, KeyID, Version int64
 	BillingKey             string
@@ -44,13 +45,14 @@ type LauncherGrant struct {
 }
 
 type LauncherDevice struct {
-	KeyID      int64      `json:"id"`
-	Name       string     `json:"name"`
-	Group      string     `json:"group"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	Connected  bool       `json:"connected"`
+	ImageEnabled bool       `json:"image_enabled"`
+	KeyID        int64      `json:"id"`
+	Name         string     `json:"name"`
+	Group        string     `json:"group"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
+	Connected    bool       `json:"connected"`
 }
 
 type LauncherRepository interface {
@@ -71,15 +73,16 @@ type LauncherGroup struct {
 }
 
 type LauncherStatus struct {
-	Name      string          `json:"name"`
-	Email     string          `json:"email"`
-	Balance   float64         `json:"balance"`
-	Today     float64         `json:"today"`
-	GroupID   int64           `json:"group_id"`
-	KeyID     int64           `json:"device_id"`
-	ExpiresAt time.Time       `json:"expires_at"`
-	Groups    []LauncherGroup `json:"groups"`
-	Enabled   bool            `json:"enabled"`
+	Image     *LauncherImageStatus `json:"image,omitempty"`
+	Name      string               `json:"name"`
+	Email     string               `json:"email"`
+	Balance   float64              `json:"balance"`
+	Today     float64              `json:"today"`
+	GroupID   int64                `json:"group_id"`
+	KeyID     int64                `json:"device_id"`
+	ExpiresAt time.Time            `json:"expires_at"`
+	Groups    []LauncherGroup      `json:"groups"`
+	Enabled   bool                 `json:"enabled"`
 }
 
 type LauncherPair struct {
@@ -318,6 +321,7 @@ func (s *APIKeyService) LauncherStatus(ctx context.Context, session string) (*La
 		groupID = *key.GroupID
 	}
 	return &LauncherStatus{Name: u.Username, Email: email, Balance: u.Balance, Today: cost, GroupID: groupID, KeyID: key.ID, ExpiresAt: grant.ExpiresAt, Groups: groups,
+		Image:   s.launcherImageStatus(ctx, grant, u),
 		Enabled: key.IsActive() && !key.IsExpired() && !key.IsQuotaExhausted() && launcherHasGroup(groups, groupID)}, nil
 }
 func (s *APIKeyService) SwitchLauncherGroup(ctx context.Context, session string, gid int64) error {
@@ -370,9 +374,12 @@ func (s *APIKeyService) launcherModelKey(ctx context.Context, grant LauncherGran
 		!s.canUserBindGroup(ctx, u, key.Group) || !key.IsActive() || key.IsExpired() || key.IsQuotaExhausted() {
 		return nil, ErrLauncherGroup
 	}
-	key.Key = grant.BillingKey
-	s.compileAPIKeyIPRules(key)
-	return key, nil
+	// Request-local flags must not leak between cached objects or devices.
+	current := *key
+	current.Key = grant.BillingKey
+	current.LauncherImageExclusive = grant.ImageEnabled
+	s.compileAPIKeyIPRules(&current)
+	return &current, nil
 }
 
 func (s *APIKeyService) LauncherAccess(ctx context.Context, session string) (string, error) {
@@ -397,6 +404,9 @@ func (s *APIKeyService) LauncherAccess(ctx context.Context, session string) (str
 // Resolve at each new HTTP request. Direct use of the device's accounting
 // marker is denied in GetByKey, including other protocols and API surfaces.
 func (s *APIKeyService) GatewayCredential(ctx context.Context, value, method, path string) (*APIKey, error) {
+	if token, ok := strings.CutPrefix(value, launcherImageAccessPrefix); ok {
+		return s.launcherImageCredential(ctx, token, method, path)
+	}
 	token, ok := strings.CutPrefix(value, launcherAccessPrefix)
 	if !ok {
 		return s.GetByKey(ctx, value)

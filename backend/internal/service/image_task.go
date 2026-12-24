@@ -77,6 +77,7 @@ type ImageStorageResolver func() (uploader *ImageResultUploader, enabled bool)
 
 type ImageTaskService struct {
 	store            ImageTaskStore
+	launcherRequests LauncherImageRequestStore
 	uploader         *ImageResultUploader
 	enabled          bool
 	resolve          ImageStorageResolver
@@ -154,8 +155,16 @@ func (s *ImageTaskService) Create(ctx context.Context, owner ImageTaskOwner) (*I
 	if s == nil || s.store == nil {
 		return nil, ErrImageTaskUnavailable
 	}
+	task := s.newRecord(owner)
+	if err := s.store.Save(ctx, task, s.ttl); err != nil {
+		return nil, ErrImageTaskUnavailable.WithCause(err)
+	}
+	return imageTaskToPublic(task), nil
+}
+
+func (s *ImageTaskService) newRecord(owner ImageTaskOwner) *ImageTaskRecord {
 	now := time.Now().UTC()
-	task := &ImageTaskRecord{
+	return &ImageTaskRecord{
 		ID:        "imgtask_" + strings.ReplaceAll(uuid.NewString(), "-", ""),
 		UserID:    owner.UserID,
 		APIKeyID:  owner.APIKeyID,
@@ -163,10 +172,6 @@ func (s *ImageTaskService) Create(ctx context.Context, owner ImageTaskOwner) (*I
 		CreatedAt: now.Unix(),
 		ExpiresAt: now.Add(s.ttl).Unix(),
 	}
-	if err := s.store.Save(ctx, task, s.ttl); err != nil {
-		return nil, ErrImageTaskUnavailable.WithCause(err)
-	}
-	return imageTaskToPublic(task), nil
 }
 
 func (s *ImageTaskService) Get(ctx context.Context, owner ImageTaskOwner, id string) (*ImageTask, error) {
@@ -188,10 +193,24 @@ func (s *ImageTaskService) Get(ctx context.Context, owner ImageTaskOwner, id str
 }
 
 func (s *ImageTaskService) Complete(ctx context.Context, id string, statusCode int, result json.RawMessage) error {
+	return s.complete(ctx, id, statusCode, result, false)
+}
+
+// CompleteLauncherImage never falls back to storing full image data in Redis
+// if an administrator disables object storage after the task was accepted.
+func (s *ImageTaskService) CompleteLauncherImage(ctx context.Context, id string, statusCode int, result json.RawMessage) error {
+	return s.complete(ctx, id, statusCode, result, true)
+}
+
+func (s *ImageTaskService) complete(ctx context.Context, id string, statusCode int, result json.RawMessage, requireStorage bool) error {
 	if !json.Valid(result) {
 		return s.Fail(ctx, id, http.StatusBadGateway, imageTaskErrorJSON("api_error", "upstream returned a non-JSON image response"))
 	}
-	if uploader, _ := s.current(); uploader != nil {
+	uploader, enabled := s.current()
+	if requireStorage && (!enabled || uploader == nil) {
+		return s.Fail(ctx, id, http.StatusServiceUnavailable, imageTaskErrorJSON("api_error", "image storage unavailable; check usage before resubmitting"))
+	}
+	if uploader != nil {
 		rewritten, err := uploader.Rewrite(ctx, id, result)
 		if err != nil {
 			// 转存失败不回退存 base64，避免大 blob 撑爆 Redis：直接把任务标记为失败。

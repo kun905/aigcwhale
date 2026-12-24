@@ -173,6 +173,9 @@ const DataTableStub = {
           <slot name="cell-id" :value="row.id" :row="row" />
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
+        <div data-test="key-group">
+          <slot name="cell-group" :value="row.group" :row="row" />
+        </div>
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
@@ -478,6 +481,37 @@ describe('user KeysView column settings', () => {
     await flushPromises()
     expect(table.props('selectedKeys')).toEqual([])
     expect(wrapper.find('[data-test="bulk-edit-keys"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps a launcher image key in its dedicated group while allowing limit edits', async () => {
+    listKeys.mockResolvedValue({
+      items: [{ ...createApiKey(), key: 'aw-device:managed', group_id: 12, launcher_image: true, quota: 10 }],
+      total: 1, pages: 1
+    })
+    const wrapper = await mountView()
+    const group = wrapper.get('[data-test="key-group"] button')
+    expect(group.attributes('disabled')).toBeDefined()
+    expect(group.text()).toContain('生图专用')
+    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    expect(wrapper.find('#key-form-group').exists()).toBe(false)
+    expect(wrapper.text()).toContain('启动器图片分组由服务端指定')
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    expect(updateKey).toHaveBeenCalledWith(1, expect.objectContaining({ quota: 10 }))
+    expect(updateKey.mock.calls[0][1]).not.toHaveProperty('group_id')
+    wrapper.unmount()
+  })
+
+  it('keeps the group selector available on launcher conversation keys', async () => {
+    listKeys.mockResolvedValue({
+      items: [{ ...createApiKey(), key: 'aw-device:managed', group_id: 6 }],
+      total: 1, pages: 1
+    })
+    const wrapper = await mountView()
+    expect(wrapper.get('[data-test="key-group"] button').attributes('disabled')).toBeUndefined()
+    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    expect(wrapper.find('#key-form-group').exists()).toBe(true)
     wrapper.unmount()
   })
 

@@ -1,0 +1,225 @@
+//go:build unit
+
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+type imageDeviceKeys struct {
+	service.APIKeyRepository
+	service.LauncherRepository
+	device      service.LauncherGrant
+	binding     service.LauncherImageBinding
+	key         service.APIKey
+	allocations int
+}
+
+func (r *imageDeviceKeys) LauncherGrant(_ context.Context, digest string, id int64) (service.LauncherGrant, error) {
+	if digest == "" && id != r.device.KeyID {
+		return service.LauncherGrant{}, service.ErrLauncherDenied
+	}
+	return r.device, nil
+}
+func (r *imageDeviceKeys) LauncherTodayCost(context.Context, int64, time.Time) (float64, error) {
+	return 0, nil
+}
+func (r *imageDeviceKeys) GetByID(context.Context, int64) (*service.APIKey, error) {
+	id := int64(6)
+	return &service.APIKey{ID: r.device.KeyID, UserID: r.device.UserID, Key: r.device.BillingKey, GroupID: &id, Status: service.StatusActive}, nil
+}
+func (r *imageDeviceKeys) LauncherImageBinding(context.Context, int64, int64) (service.LauncherImageBinding, error) {
+	return r.binding, nil
+}
+func (r *imageDeviceKeys) SetLauncherImage(_ context.Context, uid, device int64, k *service.APIKey, _ int) (service.LauncherImageBinding, error) {
+	if device != r.device.KeyID || uid != r.device.UserID {
+		return service.LauncherImageBinding{}, service.ErrLauncherDenied
+	}
+	if k != nil && r.binding.KeyID == 0 {
+		r.allocations++
+		r.key.Key = k.Key
+		r.binding.KeyID, r.binding.BillingKey = r.key.ID, k.Key
+	}
+	if r.binding.Enabled != (k != nil) {
+		r.binding.Epoch++
+	}
+	r.device.ImageEnabled = k != nil
+	r.binding.Enabled = k != nil
+	return r.binding, nil
+}
+func (r *imageDeviceKeys) GetByKeyForAuth(_ context.Context, key string) (*service.APIKey, error) {
+	if key != r.binding.BillingKey {
+		return nil, service.ErrAPIKeyNotFound
+	}
+	return &r.key, nil
+}
+
+type imageUsers struct {
+	service.UserRepository
+	u *service.User
+}
+
+func (r imageUsers) GetByID(context.Context, int64) (*service.User, error) { return r.u, nil }
+
+type imageGroups struct {
+	service.GroupRepository
+	g *service.Group
+}
+
+func (r imageGroups) GetByIDLite(context.Context, int64) (*service.Group, error) { return r.g, nil }
+func (r imageGroups) ListActive(context.Context) ([]service.Group, error) {
+	return []service.Group{*r.g, {ID: 6, Platform: service.PlatformOpenAI, Status: service.StatusActive}}, nil
+}
+
+type imageSubscriptions struct {
+	service.UserSubscriptionRepository
+}
+
+func (imageSubscriptions) ListActiveByUserID(context.Context, int64) ([]service.UserSubscription, error) {
+	return nil, nil
+}
+
+func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
+	ctx := context.Background()
+	cfg := &config.Config{LauncherImage: config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2,gpt-image-2.5-flare"}}
+	cfg.JWT.Secret = strings.Repeat("test-only-", 5)
+	user := &service.User{ID: 1, Balance: 2, Status: service.StatusActive, TokenVersionResolved: true}
+	group := &service.Group{ID: 14, Name: "Test Images", Platform: service.PlatformOpenAI, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, AllowImageGeneration: true}
+	keys := &imageDeviceKeys{
+		device: service.LauncherGrant{KeyID: 9, UserID: 1, BillingKey: "aw-device:" + strings.Repeat("a", 64), ExpiresAt: time.Now().Add(time.Hour)},
+		key:    service.APIKey{ID: 11, UserID: 1, User: user, GroupID: &group.ID, Group: group, Status: service.StatusActive},
+	}
+	svc := service.NewAPIKeyService(keys, imageUsers{u: user}, imageGroups{g: group}, imageSubscriptions{}, nil, nil, cfg)
+	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
+	active := false
+	tasks := service.NewImageTaskServiceWithResolver(store, func() (*service.ImageResultUploader, bool) {
+		return service.NewImageResultUploader(launcherTestStorage{}, "images/", 0, nil), active
+	}, time.Hour, time.Minute).WithLauncherRequests(&launcherTestLedger{})
+	h := ProvideAPIKeyHandler(svc, tasks)
+	router := gin.New()
+	router.GET("/status", h.LauncherStatus)
+	router.POST("/image", h.LauncherImage)
+	router.POST("/image-token", h.LauncherImageToken)
+	session := "awdev_" + strings.Repeat("b", 64)
+	call := func(path, body string, code int) string {
+		t.Helper()
+		method := "POST"
+		if path == "/status" {
+			method = "GET"
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+session)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, code, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "aw-device:")
+		require.NotContains(t, w.Body.String(), session)
+		if code == 200 {
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		}
+		return w.Body.String()
+	}
+	status := func() service.LauncherImageStatus {
+		t.Helper()
+		var out struct {
+			Data service.LauncherStatus `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(call("/status", "", 200)), &out))
+		require.True(t, out.Data.Enabled)
+		require.EqualValues(t, 6, out.Data.GroupID)
+		require.NotNil(t, out.Data.Image)
+		return *out.Data.Image
+	}
+	token := func() string {
+		t.Helper()
+		var out struct {
+			Data struct {
+				Token string `json:"token"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(call("/image-token", "{}", 200)), &out))
+		require.True(t, strings.HasPrefix(out.Data.Token, "awi1_"))
+		return out.Data.Token
+	}
+	require.False(t, status().Available)
+	call("/image", `{"enabled":true}`, http.StatusServiceUnavailable)
+	active = true
+	require.True(t, status().Available)
+	require.False(t, status().Enabled)
+	call("/image", `{"enabled":false,"enabled":true}`, 400)
+	for _, bad := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`, `{"enabled":true,"group_id":20}`, `{"enabled":true}{}`} {
+		call("/image", bad, 400)
+	}
+	call("/image-token", "{}", 403)
+	require.Zero(t, keys.allocations)
+	group.IsExclusive = true
+	call("/image", `{"enabled":true}`, 403)
+	group.IsExclusive = false
+	call("/image", `{"enabled":true}`, 200)
+	call("/image", `{"enabled":true}`, 200)
+	require.Equal(t, 1, keys.allocations)
+	require.True(t, status().CanSubmit)
+	require.True(t, status().CanPoll)
+	require.Equal(t, "balance", status().Billing)
+	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-flare"}, status().Models)
+	first := token()
+	dtoKey := dto.APIKeyFromService(&keys.key)
+	require.True(t, dtoKey.LauncherImage)
+	require.Equal(t, "aw-device:managed", dtoKey.Key)
+	for _, path := range []string{launcherGenerate, launcherEdit} {
+		key, err := svc.GatewayCredential(ctx, first, "POST", path)
+		require.NoError(t, err)
+		require.True(t, key.LauncherImage)
+		require.Equal(t, keys.binding.KeyID, key.ID)
+	}
+	for _, path := range []string{"/v1/responses", "/v1/responses/compact", "/v1/models", "/v1/images/generations", "/v1/images/batches", "/images/edits/async", "/v1/images/tasks/other", "/api/v1/mcp"} {
+		for _, verb := range []string{"GET", "POST"} {
+			_, err := svc.GatewayCredential(ctx, first, verb, path)
+			require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+		}
+	}
+	_, err := svc.GetByKey(ctx, first)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	active = false
+	user.Balance = 0
+	keys.key.Status = service.StatusAPIKeyQuotaExhausted
+	require.False(t, status().CanSubmit)
+	require.True(t, status().CanPoll)
+	renewed := token()
+	_, err = svc.GatewayCredential(ctx, renewed, "GET", "/v1/images/tasks/req_11111111-2222-3333-4444-555555555555")
+	require.NoError(t, err)
+	_, err = svc.GatewayCredential(ctx, renewed, "POST", launcherGenerate)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	call("/image", `{"enabled":false}`, 200)
+	require.False(t, status().CanPoll)
+	active = true
+	user.Balance = 2
+	keys.key.Status = service.StatusActive
+	call("/image", `{"enabled":true}`, 200)
+	require.Equal(t, 1, keys.allocations)
+	_, err = svc.GatewayCredential(ctx, first, "POST", launcherGenerate)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	current := token()
+	group.AllowImageGeneration = false
+	_, err = svc.GatewayCredential(ctx, current, "POST", launcherGenerate)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	require.False(t, status().CanSubmit)
+	group.AllowImageGeneration = true
+	user.TokenVersion++
+	call("/image-token", "{}", 401)
+	_, err = svc.GatewayCredential(ctx, current, "POST", launcherGenerate)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+}
