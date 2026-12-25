@@ -1115,7 +1115,11 @@ func (s *OpenAIGatewayService) handleOpenAIImagesNonStreamingResponse(
 	if err != nil {
 		return OpenAIUsage{}, 0, nil, err
 	}
-	body = s.backfillOpenAIImagesB64JSON(ctx, account, parsed, body)
+	// Device credentials only authorize inline results. Never follow a
+	// provider URL, even if this account opts into URL backfill for others.
+	if key := getAPIKeyFromContext(c); key == nil || !key.LauncherImage {
+		body = s.backfillOpenAIImagesB64JSON(ctx, account, parsed, body)
+	}
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	contentType := "application/json"
 	if s.cfg != nil && !s.cfg.Security.ResponseHeaders.Enabled {

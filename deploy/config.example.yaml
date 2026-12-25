@@ -804,12 +804,16 @@ api_key_auth_cache:
     capacity: 16384
 
 # =============================================================================
-# AI Whale launcher images. Both values are required, plus async image storage.
+# AI Whale launcher images. Local delivery requires the group, models and request ledger.
 # 启动器独立图片分组，默认关闭。只指定已有的 OpenAI 标准余额生图组。
 # 示例模型列表 gpt-image-2,gpt-image-2.5-sunburst,gpt-image-2.5-flare
 launcher_image:
   group_id: 0
   models: ""
+  # 指定已配对设备的 status.device_id，使用带引号的十进制字符串，例如 "9,12"。
+  # LAUNCHER_IMAGE_DEVICE_IDS 优先。空值或任何无效项会拒绝所有设备。
+  # 灰度版必须明确列出设备编号。未配置名单时所有设备均不可用。
+  device_ids: ""
 
 # =============================================================================
 # API Key Creation Limits

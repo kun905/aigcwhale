@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -71,6 +70,16 @@ func launcherImageModels(cfg config.LauncherImageConfig) []string {
 	return models
 }
 
+// Use only the verified parent device ID. Neither the user ID nor the
+// dedicated billing key ID identifies a launcher installation.
+func (s *APIKeyService) launcherImageDeviceAllowed(deviceID int64) bool {
+	if deviceID <= 0 || s.cfg == nil {
+		return false
+	}
+	_, listed := s.cfg.LauncherImage.DeviceIDs[deviceID]
+	return listed
+}
+
 func (s *APIKeyService) imageGroupAllowed(ctx context.Context, u *User, g *Group) bool {
 	return g != nil && g.ID > 0 && g.ID == s.cfg.LauncherImage.GroupID && launcherTier(g.ID) == "" &&
 		g.IsActive() && g.Platform == PlatformOpenAI && g.SubscriptionType == SubscriptionTypeStandard &&
@@ -93,7 +102,7 @@ func (s *APIKeyService) imageBinding(ctx context.Context, g LauncherGrant) (Laun
 }
 
 // Fetch the current group, user and limits on each call, bypassing the normal
-// key cache. A spent key can still retrieve an already paid-for image.
+// key cache. Status can still describe a key with an exhausted quota.
 func (s *APIKeyService) resolveImageKey(ctx context.Context, g LauncherGrant, u *User, b LauncherImageBinding, read bool) (*APIKey, error) {
 	if b.KeyID <= 0 || b.KeyID == g.KeyID || b.Epoch <= 0 || !strings.HasPrefix(b.BillingKey, launcherImageBillingPrefix) ||
 		!validLauncherSecret(strings.TrimPrefix(b.BillingKey, launcherImageBillingPrefix)) {
@@ -119,16 +128,17 @@ func (s *APIKeyService) resolveImageKey(ctx context.Context, g LauncherGrant, u 
 	return &key, nil
 }
 
-var launcherImagePollPath = regexp.MustCompile(`^/v1/images/tasks/(imgtask_[0-9a-f]{32}|req_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
-
 func imageTokenSubject(device int64, b LauncherImageBinding) string {
 	return strconv.FormatInt(device, 10) + ":" + strconv.FormatInt(b.KeyID, 10) + ":" + strconv.FormatInt(b.Epoch, 10)
 }
 
+// IsLauncherImagePath identifies the two device-only image routes.
+func IsLauncherImagePath(path string) bool {
+	return path == "/v1/images/generations/local" || path == "/v1/images/edits/local"
+}
+
 func (s *APIKeyService) launcherImageCredential(ctx context.Context, token, method, path string) (*APIKey, error) {
-	read := method == http.MethodGet && launcherImagePollPath.MatchString(path)
-	submit := method == http.MethodPost && (path == "/v1/images/generations/async" || path == "/v1/images/edits/async")
-	if !read && !submit {
+	if method != http.MethodPost || !IsLauncherImagePath(path) {
 		return nil, ErrAPIKeyNotFound
 	}
 	if _, err := s.launcherRepo(); err != nil {
@@ -140,7 +150,7 @@ func (s *APIKeyService) launcherImageCredential(ctx context.Context, token, meth
 	}
 	parent, _, ok := strings.Cut(id, ":")
 	device, err := strconv.ParseInt(parent, 10, 64)
-	if !ok || err != nil || device <= 0 {
+	if !ok || err != nil || !s.launcherImageDeviceAllowed(device) {
 		return nil, ErrAPIKeyNotFound
 	}
 	g, u, err := s.loadLauncher(ctx, "", device)
@@ -151,28 +161,30 @@ func (s *APIKeyService) launcherImageCredential(ctx context.Context, token, meth
 	if err != nil || !b.Enabled || id != imageTokenSubject(device, b) {
 		return nil, ErrAPIKeyNotFound
 	}
-	key, err := s.resolveImageKey(ctx, g, u, b, read)
+	key, err := s.resolveImageKey(ctx, g, u, b, false)
 	if errors.Is(err, ErrLauncherGroup) {
 		return nil, ErrAPIKeyNotFound
 	}
 	return key, err
 }
 
-// No raw API key or parent session is returned. Token renewal is permitted
-// for polling even when the final job has consumed the remaining quota.
+// No raw API key or parent session is returned.
 func (s *APIKeyService) LauncherImageAccess(ctx context.Context, session string) (string, error) {
 	g, u, err := s.loadLauncher(ctx, session, 0)
 	if err != nil {
 		return "", err
 	}
+	if !s.launcherImageDeviceAllowed(g.KeyID) {
+		return "", ErrLauncherGroup
+	}
 	b, err := s.imageBinding(ctx, g)
 	if err != nil {
 		return "", err
 	}
-	if !b.Enabled {
+	if !b.Enabled || u.Balance <= 0 {
 		return "", ErrLauncherGroup
 	}
-	if _, err = s.resolveImageKey(ctx, g, u, b, true); err != nil {
+	if _, err = s.resolveImageKey(ctx, g, u, b, false); err != nil {
 		return "", err
 	}
 	until := time.Now().Add(launcherAccessTTL)
@@ -195,6 +207,9 @@ func (s *APIKeyService) SetLauncherImageEnabled(ctx context.Context, session str
 	}
 	var candidate *APIKey
 	if enabled {
+		if !s.launcherImageDeviceAllowed(g.KeyID) {
+			return ErrLauncherGroup
+		}
 		conf := s.cfg.LauncherImage
 		if len(launcherImageModels(conf)) == 0 {
 			return ErrLauncherImageUnavailable
@@ -235,6 +250,13 @@ func (s *APIKeyService) SetLauncherImageEnabled(ctx context.Context, session str
 // healthy text device, or provision an image key merely by refreshing status.
 func (s *APIKeyService) launcherImageStatus(ctx context.Context, g LauncherGrant, u *User) *LauncherImageStatus {
 	result := &LauncherImageStatus{Enabled: g.ImageEnabled}
+	if !s.launcherImageDeviceAllowed(g.KeyID) {
+		if g.ImageEnabled {
+			// Preserve the off switch without exposing group or model details.
+			return result
+		}
+		return nil
+	}
 	models := launcherImageModels(s.cfg.LauncherImage)
 	if len(models) == 0 {
 		return result
@@ -251,7 +273,6 @@ func (s *APIKeyService) launcherImageStatus(ctx context.Context, g LauncherGrant
 			return result
 		}
 		group = key.Group
-		result.CanPoll = b.Enabled
 		result.CanSubmit = b.Enabled && key.IsActive() && !key.IsQuotaExhausted() && u.Balance > 0
 	} else {
 		group, err = s.groupRepo.GetByIDLite(ctx, s.cfg.LauncherImage.GroupID)
@@ -265,6 +286,6 @@ func (s *APIKeyService) launcherImageStatus(ctx context.Context, g LauncherGrant
 	result.Models = models
 	result.Operations = []string{"generate_image", "edit_image", "get_image_task"}
 	result.Billing = "balance"
-	result.Mode = "async"
+	result.Mode = "local"
 	return result
 }

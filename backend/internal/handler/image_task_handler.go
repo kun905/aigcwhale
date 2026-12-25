@@ -54,7 +54,7 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		return
 	}
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
-	if !ok || apiKey == nil || apiKey.UserID <= 0 || apiKey.ID <= 0 {
+	if !ok || apiKey == nil || apiKey.LauncherImage || apiKey.UserID <= 0 || apiKey.ID <= 0 {
 		imageTaskError(c, service.ErrImageTaskForbidden)
 		return
 	}
@@ -74,14 +74,6 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		imageTaskError(c, service.ErrImageTaskUnavailable)
 		return
 	}
-	if apiKey.LauncherImage && c.Request.Body != nil {
-		// Bound even a chunked request before allocating the body. A body
-		// already read by middleware is checked in launcherImageRequest.
-		if _, buffered := c.Request.Body.(*pkghttputil.PrereadBody); !buffered {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, launcherBodyLimit(c.Request.URL.Path))
-		}
-	}
-
 	body, err := pkghttputil.ReadRequestBodyWithPrealloc(c.Request)
 	if err != nil {
 		bodyLog := requestLogger(c, "handler.image_task.create")
@@ -95,14 +87,6 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 	if len(body) == 0 {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", "Request body is empty")
 		return
-	}
-	var launcherRequest service.LauncherImageRequest
-	if apiKey.LauncherImage {
-		var valid bool
-		launcherRequest, valid = launcherImageRequest(c, apiKey, body)
-		if !valid {
-			return
-		}
 	}
 	if asyncImageRequestStreams(c.GetHeader("Content-Type"), body) {
 		imageTaskJSONError(c, http.StatusBadRequest, "invalid_request_error", "streaming image requests cannot be submitted as asynchronous tasks")
@@ -124,13 +108,7 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		return
 	}
 	owner := service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}
-	claimed := true
-	var task *service.ImageTask
-	if apiKey.LauncherImage {
-		task, claimed, err = h.tasks.CreateLauncherImage(c.Request.Context(), owner, launcherRequest)
-	} else {
-		task, err = h.tasks.Create(c.Request.Context(), owner)
-	}
+	task, err := h.tasks.Create(c.Request.Context(), owner)
 	if err != nil {
 		cancel()
 		imageTaskError(c, err)
@@ -151,10 +129,6 @@ func (h *AsyncImageHandler) Submit(c *gin.Context) {
 		"poll_url":   pollURL,
 	})
 
-	if !claimed {
-		cancel()
-		return
-	}
 	go h.run(task.ID, platform, taskCtx, recorder, cancel)
 }
 
@@ -204,23 +178,13 @@ func (h *AsyncImageHandler) Get(c *gin.Context) {
 		return
 	}
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
-	if !ok || apiKey == nil || apiKey.UserID <= 0 || apiKey.ID <= 0 {
+	if !ok || apiKey == nil || apiKey.LauncherImage || apiKey.UserID <= 0 || apiKey.ID <= 0 {
 		imageTaskError(c, service.ErrImageTaskForbidden)
 		return
 	}
 	owner := service.ImageTaskOwner{UserID: apiKey.UserID, APIKeyID: apiKey.ID}
 	id := c.Param("task_id")
-	var task *service.ImageTask
-	var err error
-	if requestID, recovery := strings.CutPrefix(id, "req_"); recovery && apiKey.LauncherImage {
-		if !validLauncherRequestID(requestID) {
-			imageTaskError(c, service.ErrImageTaskNotFound)
-			return
-		}
-		task, err = h.tasks.FindLauncherImage(c.Request.Context(), owner, requestID)
-	} else {
-		task, err = h.tasks.Get(c.Request.Context(), owner, id)
-	}
+	task, err := h.tasks.Get(c.Request.Context(), owner, id)
 	if err != nil {
 		imageTaskError(c, err)
 		return
@@ -289,11 +253,7 @@ func (h *AsyncImageHandler) run(taskID, platform string, taskCtx *gin.Context, r
 			h.failTask(taskID, http.StatusBadGateway, imageTaskErrorPayload("api_error", "upstream returned an invalid image response"))
 			return
 		}
-		complete := h.tasks.Complete
-		if key, ok := middleware2.GetAPIKeyFromContext(taskCtx); ok && key != nil && key.LauncherImage {
-			complete = h.tasks.CompleteLauncherImage
-		}
-		if err := complete(context.Background(), taskID, statusCode, json.RawMessage(body)); err != nil {
+		if err := h.tasks.Complete(context.Background(), taskID, statusCode, json.RawMessage(body)); err != nil {
 			logger.L().Error("image_task.complete_store_failed", zap.String("task_id", taskID), zap.Error(err))
 		}
 		return

@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"errors"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -31,13 +31,7 @@ type launcherTestLedger struct {
 	claims []launcherClaim
 }
 
-type launcherTestStorage struct{}
-
-func (launcherTestStorage) Save(context.Context, string, string, []byte) (string, error) {
-	return "https://example.invalid/fixture.png", nil
-}
-
-func (l *launcherTestLedger) ClaimLauncherImageRequest(_ context.Context, owner service.ImageTaskOwner, req service.LauncherImageRequest, id string, save func() error) (string, bool, error) {
+func (l *launcherTestLedger) ClaimLauncherImageRequest(_ context.Context, owner service.ImageTaskOwner, req service.LauncherImageRequest, id string) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, row := range l.claims {
@@ -47,9 +41,6 @@ func (l *launcherTestLedger) ClaimLauncherImageRequest(_ context.Context, owner 
 			}
 			return row.taskID, false, nil
 		}
-	}
-	if err := save(); err != nil {
-		return "", false, err
 	}
 	l.claims = append(l.claims, launcherClaim{owner, req, id})
 	return id, true, nil
@@ -67,35 +58,47 @@ func (l *launcherTestLedger) LookupLauncherImageRequest(_ context.Context, owner
 }
 
 const (
-	launcherGenerate = "/v1/images/generations/async"
-	launcherEdit     = "/v1/images/edits/async"
-	launcherTask     = "/v1/images/tasks/"
+	launcherGenerate = "/v1/images/generations/local"
+	launcherEdit     = "/v1/images/edits/local"
+	launcherTestPNG  = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xn4kAAAAASUVORK5CYII="
 	launcherExample  = `{"model":"gpt-image-2","prompt":"云朵","size":"auto","n":1}`
 )
 
 func launcherTaskRouter(t *testing.T, tasks *service.ImageTaskService, keyID int64, calls *atomic.Int64) *gin.Engine {
 	t.Helper()
-	h := &AsyncImageHandler{tasks: tasks, execute: func(_ string, c *gin.Context) {
+	h := &AsyncImageHandler{tasks: tasks, execute: func(platform string, c *gin.Context) {
 		calls.Add(1)
-		c.JSON(http.StatusOK, gin.H{"data": []gin.H{{"b64_json": "YWJj"}}})
+		require.Equal(t, service.PlatformOpenAI, platform)
+		require.Contains(t, []string{"/v1/images/generations", "/v1/images/edits"}, c.Request.URL.Path)
+		require.Empty(t, c.GetHeader("Authorization"))
+		require.Empty(t, c.GetHeader("Idempotency-Key"))
+		body, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		require.NotEmpty(t, body)
+		c.Header("Location", "https://private.invalid")
+		c.JSON(http.StatusOK, gin.H{"data": []gin.H{{"b64_json": launcherTestPNG, "revised_prompt": "hidden"}}, "usage": "private"})
 	}}
+	return launcherImageRouter(h, keyID, true)
+}
+
+func launcherImageRouter(h *AsyncImageHandler, keyID int64, launcher bool) *gin.Engine {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
-			ID: keyID, UserID: 7, LauncherImage: true, LauncherImageModels: []string{"gpt-image-2"},
+			ID: keyID, UserID: 7, LauncherImage: launcher, LauncherImageModels: []string{"gpt-image-2"},
 			Group: &service.Group{ID: 12, Platform: service.PlatformOpenAI, AllowImageGeneration: true},
 		})
 		c.Next()
 	})
-	router.POST(launcherGenerate, h.Submit)
-	router.POST(launcherEdit, h.Submit)
-	router.GET(launcherTask+":task_id", h.Get)
+	router.POST(launcherGenerate, h.SubmitLocal)
+	router.POST(launcherEdit, h.SubmitLocal)
 	return router
 }
 
 func launcherPost(router http.Handler, path, id, contentType string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
 	r.Header.Set("Content-Type", contentType)
+	r.Header.Set("Authorization", "Bearer awi1_fixture")
 	if id != "" {
 		r.Header.Set("Idempotency-Key", id)
 	}
@@ -104,70 +107,55 @@ func launcherPost(router http.Handler, path, id, contentType string, body []byte
 	return w
 }
 
-func launcherPoll(router http.Handler, id string) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, launcherTask+id, nil))
-	return w
-}
-
-func TestLauncherImageReplayAndRecovery(t *testing.T) {
+func TestLauncherImageConcurrentReplayAndRestart(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
 	ledger := &launcherTestLedger{}
 	newTasks := func() *service.ImageTaskService {
-		uploader := service.NewImageResultUploader(launcherTestStorage{}, "images/", 0, nil)
-		return service.NewImageTaskServiceWithUploader(store, uploader, time.Hour, time.Minute).WithLauncherRequests(ledger)
+		return service.NewImageTaskService(nil).WithLauncherRequests(ledger)
 	}
 	var calls atomic.Int64
 	router := launcherTaskRouter(t, newTasks(), 9, &calls)
-	requestID := uuid.NewString()
-	var responses [12]*httptest.ResponseRecorder
+	id := uuid.NewString()
 	var wg sync.WaitGroup
+	var responses [12]*httptest.ResponseRecorder
 	for i := range responses {
 		wg.Add(1)
-		go func(i int) {
+		go func() {
 			defer wg.Done()
-			responses[i] = launcherPost(router, launcherGenerate, requestID, "application/json", []byte(launcherExample))
-		}(i)
+			responses[i] = launcherPost(router, launcherGenerate, id, "application/json", []byte(launcherExample))
+		}()
 	}
 	wg.Wait()
-	var accepted service.ImageTask
-	require.NoError(t, json.Unmarshal(responses[0].Body.Bytes(), &accepted))
-	require.NotEmpty(t, accepted.TaskID)
+	var delivered int
 	for _, w := range responses {
-		require.Equal(t, http.StatusAccepted, w.Code, w.Body.String())
-		require.Equal(t, launcherTask+accepted.TaskID, w.Header().Get("Location"))
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Empty(t, w.Header().Get("Location"))
+		if w.Code == http.StatusOK {
+			delivered++
+			require.JSONEq(t, "{\"data\":[{\"b64_json\":\""+launcherTestPNG+"\"}]}", w.Body.String())
+		} else {
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.Contains(t, w.Body.String(), "IMAGE_REQUEST_REPLAY")
+		}
 	}
-
-	// A new service instance can recover the original result after losing the 202.
+	require.Equal(t, 1, delivered)
+	require.Len(t, ledger.claims, 1)
+	require.Len(t, ledger.claims[0].req.Digest, 64)
 	restarted := launcherTaskRouter(t, newTasks(), 9, &calls)
-	require.Eventually(t, func() bool {
-		got := launcherPoll(restarted, "req_"+requestID)
-		return got.Code == http.StatusOK && strings.Contains(got.Body.String(), "fixture.png")
-	}, time.Second, 5*time.Millisecond)
-	require.Equal(t, launcherPoll(restarted, accepted.TaskID).Body.String(), launcherPoll(restarted, "req_"+requestID).Body.String())
-	other := launcherTaskRouter(t, newTasks(), 10, &calls)
-	require.Equal(t, http.StatusNotFound, launcherPoll(other, "req_"+requestID).Code)
-	require.Equal(t, http.StatusNotFound, launcherPoll(other, accepted.TaskID).Code)
-	require.Equal(t, http.StatusNotFound, launcherPoll(restarted, "req_invalid").Code)
-	replay := launcherPost(restarted, launcherGenerate, requestID, "application/json", []byte(`{"prompt":"云朵", "size":"auto", "model":"gpt-image-2"}`))
-	require.Equal(t, http.StatusAccepted, replay.Code)
-	require.Equal(t, launcherTask+accepted.TaskID, replay.Header().Get("Location"))
 	changed := strings.Replace(launcherExample, "云朵", "月亮", 1)
-	require.Equal(t, http.StatusConflict, launcherPost(restarted, launcherGenerate, requestID, "application/json", []byte(changed)).Code)
-
-	store.mu.Lock()
-	delete(store.tasks, accepted.TaskID)
-	store.mu.Unlock()
-	require.Equal(t, http.StatusGone, launcherPoll(restarted, "req_"+requestID).Code)
-	require.Equal(t, http.StatusGone, launcherPost(restarted, launcherGenerate, requestID, "application/json", []byte(launcherExample)).Code)
+	w := launcherPost(restarted, launcherGenerate, id, "application/json", []byte(changed))
+	require.Equal(t, http.StatusConflict, w.Code)
+	require.Contains(t, w.Body.String(), "IMAGE_REQUEST_CONFLICT")
+	require.Equal(t, http.StatusConflict, launcherPost(restarted, launcherGenerate, id, "application/json", []byte(launcherExample)).Code)
 	require.Equal(t, int64(1), calls.Load())
+	other := launcherTaskRouter(t, newTasks(), 10, &calls)
+	require.Equal(t, http.StatusOK, launcherPost(other, launcherGenerate, id, "application/json", []byte(launcherExample)).Code)
+	require.Equal(t, int64(2), calls.Load())
 }
 
 func TestLauncherImageRejectsUnexpectedFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
-	tasks := service.NewImageTaskServiceWithUploader(store, nil, time.Hour, time.Minute)
+	tasks := service.NewImageTaskService(nil)
 	var calls atomic.Int64
 	router := launcherTaskRouter(t, tasks, 9, &calls)
 	id := uuid.NewString()
@@ -177,7 +165,10 @@ func TestLauncherImageRejectsUnexpectedFields(t *testing.T) {
 	for _, invalid := range []string{"", "not-a-uuid", uuid.Nil.String(), strings.ToUpper("abcdef12-abcd-1234-abcd-123456abcdef")} {
 		require.Equal(t, http.StatusBadRequest, launcherPost(router, launcherGenerate, invalid, "application/json", []byte(launcherExample)).Code)
 	}
+	require.Equal(t, http.StatusBadRequest, launcherPost(router, launcherGenerate+"?format=url", id, "application/json", []byte(launcherExample)).Code)
 	for _, body := range []string{
+		"{\"model\":\"gpt-image-2\",\"prompt\":\"cat\",\"response_format\":\"url\"}",
+		"{\"model\":\"gpt-image-2\",\"prompt\":\"cat\",\"response_format\":\"b64_json\"}",
 		`{"model":"gpt-image-2"}`, `{"prompt":"cat"}`, `{"model":"gpt-image-2","prompt":"  "}`,
 		`{"model":"gpt-image-2","prompt":"cat","n":2}`,
 		`{"model":"gpt-image-2","prompt":"cat","n":"1"}`,
@@ -198,13 +189,11 @@ func TestLauncherImageRejectsUnexpectedFields(t *testing.T) {
 
 func TestLauncherImageMultipartDigest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
-	uploader := service.NewImageResultUploader(launcherTestStorage{}, "images/", 0, nil)
-	tasks := service.NewImageTaskServiceWithUploader(store, uploader, time.Hour, time.Minute).WithLauncherRequests(&launcherTestLedger{})
+	tasks := service.NewImageTaskService(nil).WithLauncherRequests(&launcherTestLedger{})
 	var calls atomic.Int64
 	router := launcherTaskRouter(t, tasks, 9, &calls)
 	id := uuid.NewString()
-	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xn4kAAAAASUVORK5CYII=")
+	png, err := base64.StdEncoding.DecodeString(launcherTestPNG)
 	require.NoError(t, err)
 	send := func(name string, data []byte, n int) *httptest.ResponseRecorder {
 		var buf bytes.Buffer
@@ -225,9 +214,106 @@ func TestLauncherImageMultipartDigest(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, send("duplicate.png", png, 2).Code)
 	first := send("first.png", png, 1)
 	second := send("new-name.png", png, 1)
-	require.Equal(t, http.StatusAccepted, first.Code, first.Body.String())
-	require.Equal(t, http.StatusAccepted, second.Code)
-	require.Equal(t, first.Header().Get("Location"), second.Header().Get("Location"))
+	require.Equal(t, http.StatusOK, first.Code, first.Body.String())
+	require.Equal(t, http.StatusConflict, second.Code)
+	require.Contains(t, second.Body.String(), "IMAGE_REQUEST_REPLAY")
 	require.Equal(t, http.StatusConflict, send("different.png", append(png, 1), 1).Code)
-	require.Eventually(t, func() bool { return calls.Load() == 1 }, time.Second, 5*time.Millisecond)
+	require.Equal(t, int64(1), calls.Load())
+}
+
+func TestLauncherLocalImageRejectsExternalOrMalformedResult(t *testing.T) {
+	var fetched atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fetched.Add(1) }))
+	defer server.Close()
+	for _, test := range []struct {
+		status int
+		data   any
+		want   int
+	}{
+		{200, []gin.H{{"url": server.URL + "/private"}}, 502},
+		{200, []gin.H{{"b64_json": "YWJj"}}, 502},
+		{200, []gin.H{{"b64_json": launcherTestPNG}, {"b64_json": launcherTestPNG}}, 502},
+		{200, nil, 502},
+		{403, []gin.H{{"b64_json": launcherTestPNG}}, 403},
+		{429, nil, 429},
+	} {
+		ledger := &launcherTestLedger{}
+		h := &AsyncImageHandler{tasks: service.NewImageTaskService(nil).WithLauncherRequests(ledger), execute: func(_ string, c *gin.Context) {
+			c.Header("Set-Cookie", "private")
+			c.JSON(test.status, gin.H{"data": test.data, "message": "private"})
+		}}
+		id := uuid.NewString()
+		send := func(device bool) *httptest.ResponseRecorder {
+			return launcherPost(launcherImageRouter(h, 9, device), launcherGenerate, id, "application/json", []byte(launcherExample))
+		}
+		require.Equal(t, http.StatusForbidden, send(false).Code)
+		require.Empty(t, ledger.claims)
+		w := send(true)
+		require.Equal(t, test.want, w.Code)
+		require.Empty(t, w.Header().Get("Set-Cookie"))
+		require.NotContains(t, w.Body.String(), "private")
+		require.NotContains(t, w.Body.String(), launcherTestPNG)
+		require.Equal(t, http.StatusConflict, send(true).Code)
+	}
+	require.Zero(t, fetched.Load())
+}
+
+func TestLauncherImageDisablesOpsBodyCaptureBeforeAuth(t *testing.T) {
+	router := gin.New()
+	router.Use(OpsErrorLoggerMiddleware(nil))
+	for _, path := range []string{launcherGenerate, launcherEdit, "/v1/images/generations/async"} {
+		router.POST(path, func(c *gin.Context) {
+			_, captures := c.Writer.(*opsCaptureWriter)
+			require.Equal(t, path == "/v1/images/generations/async", captures)
+			c.AbortWithStatus(http.StatusUnauthorized)
+		})
+		require.Equal(t, http.StatusUnauthorized, launcherPost(router, path, "", "application/json", nil).Code)
+	}
+}
+
+type launcherWiredRepo struct {
+	service.APIKeyRepository
+	*launcherTestLedger
+}
+
+func TestLauncherLocalImageWiringWithoutStorage(t *testing.T) {
+	keys := &launcherWiredRepo{launcherTestLedger: &launcherTestLedger{}}
+	tasks := service.ProvideImageTaskService(nil, nil, keys)
+	h := NewAsyncImageHandler(tasks, nil)
+	require.False(t, h.enabled())
+	require.False(t, h.pollable())
+	require.True(t, h.tasks.LauncherImagesReady())
+	require.True(t, ProvideAPIKeyHandler(nil, tasks).imageTasks.LauncherImagesReady())
+	var calls atomic.Int64
+	router := launcherTaskRouter(t, tasks, 9, &calls)
+	w := launcherPost(router, launcherGenerate, uuid.NewString(), "application/json", []byte(launcherExample))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, int64(1), calls.Load())
+	require.Len(t, keys.claims, 1)
+}
+
+type unavailableLauncherLedger struct{ *launcherTestLedger }
+
+func (unavailableLauncherLedger) ClaimLauncherImageRequest(context.Context, service.ImageTaskOwner, service.LauncherImageRequest, string) (string, bool, error) {
+	return "", false, errors.New("private database error")
+}
+
+func TestLauncherImageLedgerFailurePreventsExecution(t *testing.T) {
+	var calls atomic.Int64
+	tasks := service.NewImageTaskService(nil).WithLauncherRequests(unavailableLauncherLedger{})
+	w := launcherPost(launcherTaskRouter(t, tasks, 9, &calls), launcherGenerate, uuid.NewString(), "application/json", []byte(launcherExample))
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.NotContains(t, w.Body.String(), "private")
+	require.Zero(t, calls.Load())
+}
+
+func TestLauncherImageResponseLimit(t *testing.T) {
+	var capture launcherImageCapture
+	_, err := capture.Write(make([]byte, launcherMaxResponseBytes+1))
+	require.NoError(t, err)
+	require.True(t, capture.overflow)
+	require.Zero(t, capture.buf.Len())
+	_, err = capture.Write([]byte("late data"))
+	require.NoError(t, err)
+	require.Zero(t, capture.buf.Len())
 }

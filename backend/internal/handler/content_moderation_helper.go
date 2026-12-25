@@ -102,6 +102,9 @@ func buildContentModerationInput(c *gin.Context, apiKey *service.APIKey, subject
 		input.Provider = strings.TrimSpace(forcedPlatform)
 	}
 	if apiKey != nil {
+		if path := c.GetString(launcherImageOriginalPath); apiKey.LauncherImage && service.IsLauncherImagePath(path) {
+			input.Endpoint = path
+		}
 		input.APIKeyID = apiKey.ID
 		input.APIKeyName = apiKey.Name
 		if apiKey.User != nil {

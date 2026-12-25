@@ -3,6 +3,8 @@ package securityaudit
 import (
 	"context"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
 const (
@@ -119,6 +121,11 @@ type PromptSnapshot struct {
 
 func (s PromptSnapshot) Redacted() PromptSnapshot {
 	s.ScanText = ""
+	if service.IsLauncherImagePath(s.Endpoint) {
+		// Leave the original text available to the evaluator, but exclude
+		// prompt content from the job and event rows.
+		s.RedactedPreview, s.FullPrompt = "", ""
+	}
 	return s
 }
 

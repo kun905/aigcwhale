@@ -8,7 +8,7 @@ import (
 
 var _ service.LauncherImageRequestStore = (*apiKeyRepository)(nil)
 
-func (r *apiKeyRepository) ClaimLauncherImageRequest(ctx context.Context, owner service.ImageTaskOwner, request service.LauncherImageRequest, taskID string, save func() error) (string, bool, error) {
+func (r *apiKeyRepository) ClaimLauncherImageRequest(ctx context.Context, owner service.ImageTaskOwner, request service.LauncherImageRequest, taskID string) (string, bool, error) {
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return "", false, err
@@ -37,11 +37,7 @@ func (r *apiKeyRepository) ClaimLauncherImageRequest(ctx context.Context, owner 
 		}
 		return id, false, nil
 	}
-	// Hold the reservation only for the initial cache write. An uncertain
-	// commit can leave an orphaned cache record but never two upstream calls.
-	if err := save(); err != nil {
-		return "", false, err
-	}
+	// Only the committed winner may make an upstream call.
 	if err := tx.Commit(); err != nil {
 		return "", false, err
 	}

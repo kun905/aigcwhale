@@ -70,3 +70,19 @@ func TestLauncherImageScopeAndBridge(t *testing.T) {
 	require.False(t, IsExplicitImageGenerationIntentValidated("/v1/responses", "gpt-5.4", mcp))
 	require.True(t, IsExplicitImageGenerationIntentValidated("/v1/responses", "gpt-5.4", []byte(`{"tools":[{"type":"image_generation"}]}`)))
 }
+
+func TestLauncherImageModerationLogRetainsOnlyDecision(t *testing.T) {
+	svc := &ContentModerationService{}
+	for _, path := range []string{"/v1/images/generations/local", "/v1/images/edits/local", "/v1/images/edits"} {
+		entry := svc.buildLog(ContentModerationCheckInput{Endpoint: path}, &ContentModerationConfig{}, "block", true, "category", 1, nil, "private", nil, nil, "sensitive")
+		require.True(t, entry.Flagged)
+		require.Equal(t, "block", entry.Action)
+		if path == "/v1/images/edits" {
+			require.Equal(t, "private", entry.InputExcerpt)
+			require.Equal(t, "sensitive", entry.Error)
+		} else {
+			require.Empty(t, entry.InputExcerpt)
+			require.Empty(t, entry.Error)
+		}
+	}
+}

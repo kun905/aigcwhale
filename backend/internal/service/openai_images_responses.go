@@ -926,7 +926,13 @@ func (s *OpenAIGatewayService) handleOpenAIImagesErrorResponse(
 
 	upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(body)))
 	upstreamDetail := ""
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	key := getAPIKeyFromContext(c)
+	device := key != nil && key.LauncherImage
+	logBody := !device && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody
+	if device {
+		upstreamMsg = "launcher image upstream error"
+	}
+	if logBody {
 		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
 		if maxBytes <= 0 {
 			maxBytes = 2048
@@ -935,7 +941,7 @@ func (s *OpenAIGatewayService) handleOpenAIImagesErrorResponse(
 	}
 	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if logBody {
 		logger.LegacyPrintf("service.openai_gateway",
 			"OpenAI images upstream error %d (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,

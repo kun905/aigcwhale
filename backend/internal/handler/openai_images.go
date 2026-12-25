@@ -281,11 +281,17 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 			service.SetOpsLatencyMs(c, service.OpsTimeToFirstTokenMsKey, int64(*result.FirstTokenMs))
 		}
 		if err != nil {
+			// Provider errors can echo prompts or entire payloads. Preserve
+			// diagnostics and error classification without recording the text.
+			logErr := zap.Error(err)
+			if apiKey.LauncherImage {
+				logErr = zap.String("error", "launcher image upstream error")
+			}
 			if result != nil && result.ImageCount > 0 {
 				reqLog.Warn("openai.images.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),
 					zap.Int("image_count", result.ImageCount),
-					zap.Error(err),
+					logErr,
 				)
 			} else {
 				var imageUpstreamErr *service.OpenAIImagesUpstreamError
@@ -306,7 +312,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 						zap.Int("status_code", imageUpstreamErr.StatusCode),
 						zap.String("error_type", imageUpstreamErr.ErrorType),
 						zap.String("error_code", imageUpstreamErr.Code),
-						zap.Error(err),
+						logErr,
 					)
 					return
 				}
@@ -381,7 +387,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 					zap.Int64("account_id", account.ID),
 					zap.Bool("fallback_error_response_written", wroteFallback),
 					zap.Bool("upstream_error_response_already_written", upstreamErrorAlreadyCommunicated),
-					zap.Error(err),
+					logErr,
 				}
 				if shouldLogOpenAIForwardFailureAsWarn(c, wroteFallback) {
 					reqLog.Warn("openai.images.forward_failed", fields...)

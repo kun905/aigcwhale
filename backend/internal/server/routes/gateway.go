@@ -43,6 +43,19 @@ func RegisterGatewayRoutes(
 		"/backend-api/codex/alpha/search": true,
 	}
 	groupBodyLimit := func(c *gin.Context) {
+		if service.IsLauncherImagePath(c.FullPath()) {
+			limit := handler.LauncherImageBodyLimit(c.FullPath())
+			if cfg.Gateway.MaxBodySize > 0 {
+				limit = min(limit, cfg.Gateway.MaxBodySize)
+			}
+			if c.Request.ContentLength > limit {
+				c.Header("Cache-Control", "no-store")
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": gin.H{"type": "invalid_request_error", "message": "image request too large"}})
+				return
+			}
+			middleware.RequestBodyLimit(limit, bodyMemoryBudget)(c)
+			return
+		}
 		if textBodyRoutes[c.FullPath()] {
 			textBodyLimit(c)
 			return
@@ -269,6 +282,8 @@ func RegisterGatewayRoutes(
 		})
 		gateway.POST("/images/generations", imagesHandler)
 		gateway.POST("/images/edits", imagesHandler)
+		gateway.POST("/images/generations/local", h.AsyncImage.SubmitLocal)
+		gateway.POST("/images/edits/local", h.AsyncImage.SubmitLocal)
 		gateway.POST("/images/generations/async", h.AsyncImage.Submit)
 		gateway.POST("/images/edits/async", h.AsyncImage.Submit)
 		gateway.GET("/images/tasks/:task_id", h.AsyncImage.Get)

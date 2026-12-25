@@ -1100,6 +1100,12 @@ func (state *opsCaptureWriterState) shouldCapture() bool {
 // - Streaming errors after the response has started (SSE) may still need explicit logging.
 func OpsErrorLoggerMiddleware(ops *service.OpsService) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// Even rejected launcher requests can contain prompts or multipart images.
+		// Exclude these routes before auth, validation or any response capture.
+		if service.IsLauncherImagePath(c.FullPath()) {
+			c.Next()
+			return
+		}
 		originalWriter := c.Writer
 		w := acquireOpsCaptureWriter(originalWriter)
 		w.setContext(c)

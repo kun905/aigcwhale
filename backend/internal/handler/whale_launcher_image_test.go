@@ -59,7 +59,14 @@ func (r *imageDeviceKeys) SetLauncherImage(_ context.Context, uid, device int64,
 	r.binding.Enabled = k != nil
 	return r.binding, nil
 }
-func (r *imageDeviceKeys) GetByKeyForAuth(_ context.Context, key string) (*service.APIKey, error) {
+func (r *imageDeviceKeys) TouchLauncherDevice(context.Context, int64) error { return nil }
+func (r *imageDeviceKeys) GetByKeyForAuth(ctx context.Context, key string) (*service.APIKey, error) {
+	if key == r.device.BillingKey {
+		textKey, _ := r.GetByID(ctx, r.device.KeyID)
+		textKey.User = r.key.User
+		textKey.Group = &service.Group{ID: *textKey.GroupID, Platform: service.PlatformOpenAI, Status: service.StatusActive}
+		return textKey, nil
+	}
 	if key != r.binding.BillingKey {
 		return nil, service.ErrAPIKeyNotFound
 	}
@@ -102,11 +109,7 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 		key:    service.APIKey{ID: 11, UserID: 1, User: user, GroupID: &group.ID, Group: group, Status: service.StatusActive},
 	}
 	svc := service.NewAPIKeyService(keys, imageUsers{u: user}, imageGroups{g: group}, imageSubscriptions{}, nil, nil, cfg)
-	store := &asyncImageMemoryStore{tasks: make(map[string]*service.ImageTaskRecord)}
-	active := false
-	tasks := service.NewImageTaskServiceWithResolver(store, func() (*service.ImageResultUploader, bool) {
-		return service.NewImageResultUploader(launcherTestStorage{}, "images/", 0, nil), active
-	}, time.Hour, time.Minute).WithLauncherRequests(&launcherTestLedger{})
+	tasks := service.NewImageTaskService(nil)
 	h := ProvideAPIKeyHandler(svc, tasks)
 	router := gin.New()
 	router.GET("/status", h.LauncherStatus)
@@ -154,9 +157,12 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 		require.True(t, strings.HasPrefix(out.Data.Token, "awi1_"))
 		return out.Data.Token
 	}
+	require.NotContains(t, call("/status", "", 200), "\"image\"")
+	cfg.LauncherImage.DeviceIDs = map[int64]struct{}{keys.device.KeyID: {}}
 	require.False(t, status().Available)
 	call("/image", `{"enabled":true}`, http.StatusServiceUnavailable)
-	active = true
+	call("/image-token", "{}", http.StatusServiceUnavailable)
+	tasks.WithLauncherRequests(&launcherTestLedger{})
 	require.True(t, status().Available)
 	require.False(t, status().Enabled)
 	call("/image", `{"enabled":false,"enabled":true}`, 400)
@@ -165,6 +171,21 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 	}
 	call("/image-token", "{}", 403)
 	require.Zero(t, keys.allocations)
+	// The allowlist uses the parent device's text key ID, never the user,
+	// image key or group ID. A denied device does not see an offer.
+	blocked := map[int64]struct{}{user.ID: {}, keys.key.ID: {}, group.ID: {}}
+	cfg.LauncherImage.DeviceIDs = blocked
+	require.NotContains(t, call("/status", "", 200), "\"image\"")
+	call("/image", "{\"enabled\":true}", 403)
+	call("/image-token", "{}", 403)
+	require.Zero(t, keys.allocations)
+	cfg.LauncherImage.DeviceIDs = map[int64]struct{}{}
+	require.NotContains(t, call("/status", "", 200), "\"image\"")
+	call("/image", "{\"enabled\":true}", 403)
+	require.Zero(t, keys.allocations)
+	allow := map[int64]struct{}{keys.device.KeyID: {}}
+	cfg.LauncherImage.DeviceIDs = allow
+	require.True(t, status().Available)
 	group.IsExclusive = true
 	call("/image", `{"enabled":true}`, 403)
 	group.IsExclusive = false
@@ -172,7 +193,8 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 	call("/image", `{"enabled":true}`, 200)
 	require.Equal(t, 1, keys.allocations)
 	require.True(t, status().CanSubmit)
-	require.True(t, status().CanPoll)
+	require.False(t, status().CanPoll)
+	require.Equal(t, "local", status().Mode)
 	require.Equal(t, "balance", status().Billing)
 	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-flare"}, status().Models)
 	first := token()
@@ -185,7 +207,7 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 		require.True(t, key.LauncherImage)
 		require.Equal(t, keys.binding.KeyID, key.ID)
 	}
-	for _, path := range []string{"/v1/responses", "/v1/responses/compact", "/v1/models", "/v1/images/generations", "/v1/images/batches", "/images/edits/async", "/v1/images/tasks/other", "/api/v1/mcp"} {
+	for _, path := range []string{"/v1/responses", "/v1/responses/compact", "/v1/models", "/v1/images/generations", "/v1/images/batches", "/images/edits/async", "/v1/images/generations/async", "/v1/images/edits/async", "/images/generations/local", "/v1/images/tasks/req_11111111-2222-3333-4444-555555555555", "/v1/images/tasks/other", "/api/v1/mcp"} {
 		for _, verb := range []string{"GET", "POST"} {
 			_, err := svc.GatewayCredential(ctx, first, verb, path)
 			require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
@@ -193,20 +215,18 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 	}
 	_, err := svc.GetByKey(ctx, first)
 	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
-	active = false
 	user.Balance = 0
+	call("/image-token", "{}", 403)
+	user.Balance = 2
 	keys.key.Status = service.StatusAPIKeyQuotaExhausted
 	require.False(t, status().CanSubmit)
-	require.True(t, status().CanPoll)
-	renewed := token()
-	_, err = svc.GatewayCredential(ctx, renewed, "GET", "/v1/images/tasks/req_11111111-2222-3333-4444-555555555555")
-	require.NoError(t, err)
-	_, err = svc.GatewayCredential(ctx, renewed, "POST", launcherGenerate)
+	require.False(t, status().CanPoll)
+	require.Equal(t, "local", status().Mode)
+	call("/image-token", "{}", 403)
+	_, err = svc.GatewayCredential(ctx, first, "POST", launcherGenerate)
 	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
 	call("/image", `{"enabled":false}`, 200)
 	require.False(t, status().CanPoll)
-	active = true
-	user.Balance = 2
 	keys.key.Status = service.StatusActive
 	call("/image", `{"enabled":true}`, 200)
 	require.Equal(t, 1, keys.allocations)
@@ -218,6 +238,34 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
 	require.False(t, status().CanSubmit)
 	group.AllowImageGeneration = true
+
+	// Removal takes effect even for signed, unexpired tokens. The user
+	// can still chat, see that the previous binding is on, and disable it.
+	cfg.LauncherImage.DeviceIDs = blocked
+	require.Equal(t, service.LauncherImageStatus{Enabled: true}, status())
+	call("/image", "{\"enabled\":true}", 403)
+	call("/image-token", "{}", 403)
+	for _, path := range []string{launcherGenerate, launcherEdit} {
+		_, err = svc.GatewayCredential(ctx, current, "POST", path)
+		require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	}
+	chat, err := svc.LauncherAccess(ctx, session)
+	require.NoError(t, err)
+	textKey, err := svc.GatewayCredential(ctx, chat, "POST", "/v1/responses")
+	require.NoError(t, err)
+	require.Equal(t, keys.device.KeyID, textKey.ID)
+	require.False(t, textKey.LauncherImage)
+	call("/image", "{\"enabled\":false}", 200)
+	require.False(t, keys.binding.Enabled)
+	require.NotContains(t, call("/status", "", 200), "\"image\"")
+	_, err = svc.GatewayCredential(ctx, chat, "POST", "/v1/responses")
+	require.NoError(t, err)
+	cfg.LauncherImage.DeviceIDs = allow
+	call("/image", "{\"enabled\":true}", 200)
+	require.Equal(t, 1, keys.allocations)
+	_, err = svc.GatewayCredential(ctx, current, "POST", launcherEdit)
+	require.ErrorIs(t, err, service.ErrAPIKeyNotFound)
+	current = token()
 	user.TokenVersion++
 	call("/image-token", "{}", 401)
 	_, err = svc.GatewayCredential(ctx, current, "POST", launcherGenerate)

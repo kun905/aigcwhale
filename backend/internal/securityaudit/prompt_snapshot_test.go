@@ -462,3 +462,22 @@ func TestPromptSnapshotTypeSafeSystemOneAuditsKeyOnlyPayloads(t *testing.T) {
 		require.Contains(t, snapshot.ScanText, "HIDDEN_QUESTION_ID")
 	}
 }
+
+func TestLauncherImageAuditPersistedSnapshotOmitsText(t *testing.T) {
+	for _, endpoint := range []string{"/v1/images/generations/local", "/v1/images/edits/local", "/v1/images/generations"} {
+		r := Request{Endpoint: endpoint, Protocol: "openai_images", Body: []byte("{\"prompt\":\"review this prompt\",\"image\":\"not-for-storage\"}")}
+		snapshot, err := ExtractPromptSnapshot(r)
+		require.NoError(t, err)
+		require.Contains(t, snapshot.ScanText, "review this prompt")
+		require.NotContains(t, snapshot.ScanText, "not-for-storage")
+		persisted := snapshot.Redacted()
+		require.NotEmpty(t, persisted.PromptHash)
+		require.Empty(t, persisted.ScanText)
+		if endpoint == "/v1/images/generations" {
+			require.Contains(t, persisted.FullPrompt, "review this prompt")
+		} else {
+			require.Empty(t, persisted.FullPrompt)
+			require.Empty(t, persisted.RedactedPreview)
+		}
+	}
+}

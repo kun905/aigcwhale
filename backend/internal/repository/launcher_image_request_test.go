@@ -4,11 +4,9 @@ package repository_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"entgo.io/ent/dialect"
@@ -29,15 +27,6 @@ func TestLauncherImageRequestPostgres(t *testing.T) {
 	require.NoError(t, db.QueryRow(`INSERT INTO users(email,password_hash) VALUES ('m71@example.test','fixture') RETURNING id`).Scan(&owner.UserID))
 	require.NoError(t, db.QueryRow(`INSERT INTO api_keys(user_id,key,name) VALUES ($1,'aw-device:image:fixture','fixture') RETURNING id`, owner.UserID).Scan(&owner.APIKeyID))
 	req := service.LauncherImageRequest{ID: uuid.NewString(), Digest: strings.Repeat("c", 64)}
-	storageFailure := errors.New("initial task cache unavailable")
-	_, claimed, err := repo.ClaimLauncherImageRequest(ctx, owner, req, "imgtask_failed", func() error { return storageFailure })
-	require.ErrorIs(t, err, storageFailure)
-	require.False(t, claimed)
-	_, _, err = repo.LookupLauncherImageRequest(ctx, owner, req.ID)
-	require.ErrorIs(t, err, service.ErrImageTaskNotFound)
-
-	var saves atomic.Int64
-	save := func() error { saves.Add(1); return nil }
 	type outcome struct {
 		id      string
 		claimed bool
@@ -51,7 +40,7 @@ func TestLauncherImageRequestPostgres(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			got[i].id, got[i].claimed, got[i].err = repo.ClaimLauncherImageRequest(ctx, owner, req, fmt.Sprintf("imgtask_%032x", i), save)
+			got[i].id, got[i].claimed, got[i].err = repo.ClaimLauncherImageRequest(ctx, owner, req, fmt.Sprintf("imgtask_%032x", i))
 		}(i)
 	}
 	close(start)
@@ -70,10 +59,9 @@ func TestLauncherImageRequestPostgres(t *testing.T) {
 	}
 	require.Equal(t, 1, winners)
 	req.Digest = strings.Repeat("d", 64)
-	_, claimed, err = repo.ClaimLauncherImageRequest(ctx, owner, req, "imgtask_conflict", save)
+	_, claimed, err := repo.ClaimLauncherImageRequest(ctx, owner, req, "imgtask_conflict")
 	require.ErrorIs(t, err, service.ErrLauncherImageConflict)
 	require.False(t, claimed)
-	require.Equal(t, int64(1), saves.Load())
 	owner.APIKeyID++
 	_, _, err = repo.LookupLauncherImageRequest(ctx, owner, req.ID)
 	require.ErrorIs(t, err, service.ErrImageTaskNotFound)

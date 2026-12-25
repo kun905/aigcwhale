@@ -379,3 +379,26 @@ func TestOpenAIGatewayServiceForwardImages_APIKeyLeavesURLOnlyResponseWhenDisabl
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, upstreamBody, rec.Body.String())
 }
+
+func TestLauncherImageNeverDownloadsURLOrCapturesUpstreamBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := &OpenAIGatewayService{cfg: &config.Config{}}
+	svc.cfg.Gateway.LogUpstreamErrorBody = true
+	upstream := &httpUpstreamRecorder{resp: b64BackfillImageResponse(http.StatusOK, "image/png", b64BackfillPNGBytes)}
+	svc.httpUpstream = upstream
+	account := b64BackfillAccount(true)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+	c.Set("api_key", &APIKey{ID: 42, LauncherImage: true})
+	resp := b64BackfillImageResponse(http.StatusOK, "application/json", []byte("{\"data\":[{\"url\":\"https://cdn.example.com/image.png\"}]}"))
+	_, count, _, err := svc.handleOpenAIImagesNonStreamingResponse(context.Background(), resp, c, account, &OpenAIImagesRequest{})
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	require.Empty(t, upstream.requests)
+
+	resp = b64BackfillImageResponse(http.StatusBadRequest, "application/json", []byte("{\"error\":{\"message\":\"private\"},\"data\":[{\"b64_json\":\"private\"}]}"))
+	_, err = svc.handleOpenAIImagesErrorResponse(context.Background(), resp, c, account)
+	require.Error(t, err)
+	require.Empty(t, c.GetString(OpsUpstreamErrorDetailKey))
+	require.NotContains(t, c.GetString(OpsUpstreamErrorMessageKey), "private")
+}

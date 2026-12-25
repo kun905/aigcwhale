@@ -77,7 +77,6 @@ func (h *APIKeyHandler) LauncherStatus(c *gin.Context) {
 		img := state.Image
 		img.Available = img.Available && h.imageTasks.LauncherImagesReady()
 		img.CanSubmit = img.CanSubmit && img.Available
-		img.CanPoll = img.CanPoll && h.imageTasks.Pollable()
 	}
 	launcherReply(c, state, err)
 }
@@ -127,9 +126,7 @@ func (h *APIKeyHandler) LauncherImage(c *gin.Context) {
 }
 
 func (h *APIKeyHandler) LauncherImageToken(c *gin.Context) {
-	// A token can still be renewed to poll previously accepted tasks while
-	// storage is disabled. Submit independently checks storage availability.
-	if !h.imageTasks.Pollable() {
+	if !h.imageTasks.LauncherImagesReady() {
 		launcherReply(c, nil, service.ErrLauncherImageUnavailable)
 		return
 	}

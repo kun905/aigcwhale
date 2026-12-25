@@ -131,7 +131,11 @@ func TestGatewayRoutesAsyncImagesPathsAreRegistered(t *testing.T) {
 		registered[route.Method+" "+route.Path] = true
 	}
 
+	require.False(t, registered["POST /images/generations/local"])
+	require.False(t, registered["POST /images/edits/local"])
 	for _, route := range []string{
+		"POST /v1/images/generations/local",
+		"POST /v1/images/edits/local",
 		"POST /v1/images/generations/async",
 		"POST /v1/images/edits/async",
 		"GET /v1/images/tasks/:task_id",
@@ -465,4 +469,16 @@ func TestGatewayRoutesOpenAICountTokensPathIsRegistered(t *testing.T) {
 
 	router.ServeHTTP(w, req)
 	require.NotEqual(t, http.StatusNotFound, w.Code)
+}
+
+func TestLauncherImageIngressBeforeMiddleware(t *testing.T) {
+	router := newGatewayRoutesTestRouter()
+	for _, path := range []string{"/v1/images/generations/local", "/v1/images/edits/local"} {
+		r := httptest.NewRequest(http.MethodPost, path, nil)
+		r.ContentLength = handler.LauncherImageBodyLimit(path) + 1
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	}
 }

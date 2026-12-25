@@ -2207,6 +2207,10 @@ func (s *ContentModerationService) buildLog(input ContentModerationCheckInput, c
 	if input.APIKeyID > 0 {
 		apiKeyID = &input.APIKeyID
 	}
+	if IsLauncherImagePath(input.Endpoint) {
+		// Keep the decision, scores and request ID without prompt excerpts.
+		text, errText = "", ""
+	}
 	mode := cfg.Mode
 	if input.riskControlLogOnly {
 		mode = ContentModerationModeRiskControlLogOnly

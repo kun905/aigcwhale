@@ -134,6 +134,59 @@ func TestLauncherImageConfigFromEnv(t *testing.T) {
 	require.Equal(t, "gpt-image-2,gpt-image-2.5-sunburst", cfg.LauncherImage.Models)
 }
 
+func TestLauncherImageDeviceIDs(t *testing.T) {
+	const env = "LAUNCHER_IMAGE_DEVICE_IDS"
+	const absent = "<absent>"
+	allow := map[int64]struct{}{9: {}, 12: {}}
+	deny := map[int64]struct{}{}
+	for _, tc := range []struct {
+		name string
+		yaml string
+		env  string
+		want map[int64]struct{}
+	}{
+		{"omitted", "", absent, deny},
+		{"yaml", "  device_ids: \"9, 12\"", absent, allow},
+		{"yaml null", "  device_ids:", absent, deny},
+		{"yaml null word", "  device_ids: null", absent, deny},
+		{"yaml empty string", "  device_ids: \"\"", absent, deny},
+		{"yaml empty map", "  device_ids: {}", absent, deny},
+		{"yaml list", "  device_ids: [9,12]", absent, deny},
+		{"yaml numeric", "  device_ids: 9", absent, deny},
+		{"yaml wildcard", "  device_ids: \"*\"", absent, deny},
+		{"env", "", "9,12", allow},
+		{"env overrides yaml", "  device_ids: \"4\"", " 9 , 12 ", allow},
+		{"empty env overrides yaml", "  device_ids: \"4\"", "", deny},
+		{"malformed env overrides yaml", "  device_ids: \"4\"", "9,error", deny},
+		{"empty env", "", "", deny},
+		{"blank", "", " ", deny},
+		{"empty item", "", "9,,12", deny},
+		{"trailing comma", "", "9,", deny},
+		{"duplicate", "", "9, 9", deny},
+		{"zero", "", "9,0", deny},
+		{"negative", "", "9,-12", deny},
+		{"plus sign", "", "+9", deny},
+		{"noncanonical", "", "09", deny},
+		{"fraction", "", "9.1", deny},
+		{"overflow", "", "9,9223372036854775808", deny},
+		{"max int64", "", "9223372036854775807", map[int64]struct{}{math.MaxInt64: {}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetViperWithJWTSecret(t)
+			t.Setenv(env, tc.env)
+			if tc.env == absent {
+				require.NoError(t, os.Unsetenv(env))
+			}
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(path, []byte("launcher_image:\n  group_id: 14\n  models: gpt-image-2\n"+tc.yaml+"\n"), 0600))
+			t.Setenv("CONFIG_FILE", path)
+			cfg, err := Load()
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.LauncherImage.DeviceIDs)
+		})
+	}
+}
+
 func TestLoadMinOutputTokensFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("GATEWAY_MIN_OUTPUT_TOKENS", "16")

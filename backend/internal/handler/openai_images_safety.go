@@ -39,6 +39,11 @@ func (h *OpenAIGatewayHandler) recordOpenAIImagesSafetyRefusal(c *gin.Context, a
 		UpstreamRequestID: upErr.UpstreamRequestID,
 	}
 	if apiKey != nil {
+		// Retain the moderation decision and attribution, never the device
+		// prompt or provider message (which can echo the prompt).
+		if apiKey.LauncherImage {
+			in.Prompt, in.UpstreamMessage = "", ""
+		}
 		in.APIKeyID = apiKey.ID
 		in.APIKeyName = apiKey.Name
 		in.GroupID = apiKey.GroupID
