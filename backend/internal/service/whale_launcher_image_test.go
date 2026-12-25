@@ -85,14 +85,14 @@ func TestLauncherImageOpenEnrollmentStillRequiresConsentAndGroup(t *testing.T) {
 }
 
 func TestLauncherImagePolicy(t *testing.T) {
-	cfg := config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2, gpt-image-2.5-sunburst,gpt-image-2.5-flare,gpt-image-2"}
-	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare"}, launcherImageModels(cfg))
+	cfg := config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2, gpt-image-2.5-sunburst,gpt-image-2.5-flare,gpt-image-2.6-sunburst,gpt-image-2.6-flare,gpt-image-2"}
+	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"}, launcherImageModels(cfg))
 	for _, gid := range []int64{0, -1, 3, 6, 25} {
 		bad := cfg
 		bad.GroupID = gid
 		require.Empty(t, launcherImageModels(bad))
 	}
-	for _, models := range []string{"", "*", "gpt-image-2,unknown", "gpt-5.4"} {
+	for _, models := range []string{"", "*", "gpt-image-2,unknown", "gpt-5.4", "gpt-image-2.6", "gpt-image-2.6-*", "gpt-image-2.6-flare,"} {
 		bad := cfg
 		bad.Models = models
 		require.Empty(t, launcherImageModels(bad))

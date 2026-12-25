@@ -118,7 +118,7 @@ type launcherImageHTTPFixture struct {
 
 func newLauncherImageHTTPFixture(t *testing.T, deviceID int64) *launcherImageHTTPFixture {
 	t.Helper()
-	cfg := &config.Config{LauncherImage: config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2,gpt-image-2.5-flare"}}
+	cfg := &config.Config{LauncherImage: config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2,gpt-image-2.5-sunburst,gpt-image-2.5-flare,gpt-image-2.6-sunburst,gpt-image-2.6-flare"}}
 	cfg.JWT.Secret = strings.Repeat("test-only-", 5)
 	user := &service.User{ID: 1, Balance: 2, Status: service.StatusActive, TokenVersionResolved: true}
 	group := &service.Group{ID: 14, Name: "Test Images", Platform: service.PlatformOpenAI, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, AllowImageGeneration: true}
@@ -307,7 +307,8 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 	require.False(t, status().CanPoll)
 	require.Equal(t, "local", status().Mode)
 	require.Equal(t, "balance", status().Billing)
-	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-flare"}, status().Models)
+	offered := []string{"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"}
+	require.Equal(t, offered, status().Models)
 	first := token()
 	dtoKey := dto.APIKeyFromService(&keys.key)
 	require.True(t, dtoKey.LauncherImage)
@@ -316,6 +317,7 @@ func TestLauncherImageHTTPAndCredentialBoundary(t *testing.T) {
 		key, err := svc.GatewayCredential(ctx, first, "POST", path)
 		require.NoError(t, err)
 		require.True(t, key.LauncherImage)
+		require.Equal(t, offered, key.LauncherImageModels)
 		require.Equal(t, keys.binding.KeyID, key.ID)
 	}
 	for _, path := range []string{"/v1/responses", "/v1/responses/compact", "/v1/models", "/v1/images/generations", "/v1/images/batches", "/images/edits/async", "/v1/images/generations/async", "/v1/images/edits/async", "/images/generations/local", "/v1/images/tasks/req_11111111-2222-3333-4444-555555555555", "/v1/images/tasks/other", "/api/v1/mcp"} {

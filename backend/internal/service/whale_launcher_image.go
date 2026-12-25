@@ -58,7 +58,8 @@ func launcherImageModels(cfg config.LauncherImageConfig) []string {
 	for _, value := range strings.Split(cfg.Models, ",") {
 		m := strings.TrimSpace(value)
 		switch m {
-		case "gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare":
+		case "gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare",
+			"gpt-image-2.6-sunburst", "gpt-image-2.6-flare":
 		default:
 			return nil
 		}
