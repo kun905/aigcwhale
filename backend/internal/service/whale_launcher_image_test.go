@@ -12,6 +12,78 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLauncherImageDeviceScope(t *testing.T) {
+	svc := &APIKeyService{}
+	require.False(t, svc.launcherImageDeviceAllowed(41))
+	svc.cfg = &config.Config{}
+	scope := &svc.cfg.LauncherImage
+	require.False(t, svc.launcherImageDeviceAllowed(41))
+	scope.DeviceIDs = map[int64]struct{}{}
+	require.False(t, svc.launcherImageDeviceAllowed(41))
+	scope.DeviceIDs[41] = struct{}{}
+	require.True(t, svc.launcherImageDeviceAllowed(41))
+	require.False(t, svc.launcherImageDeviceAllowed(42))
+
+	scope.AllDevices = true
+	require.True(t, svc.launcherImageDeviceAllowed(42))
+	scope.DeviceIDs = nil
+	require.True(t, svc.launcherImageDeviceAllowed(41))
+	require.True(t, svc.launcherImageDeviceAllowed(1<<40))
+	require.False(t, svc.launcherImageDeviceAllowed(0))
+	require.False(t, svc.launcherImageDeviceAllowed(-1))
+	scope.AllDevices = false
+	require.False(t, svc.launcherImageDeviceAllowed(42))
+}
+
+type launcherImageScopeKeys struct {
+	APIKeyRepository
+	LauncherImageRepository
+}
+
+func (launcherImageScopeKeys) LauncherImageBinding(context.Context, int64, int64) (LauncherImageBinding, error) {
+	return LauncherImageBinding{}, nil
+}
+
+type launcherImageScopeGroups struct {
+	GroupRepository
+	group *Group
+}
+
+func (g launcherImageScopeGroups) GetByIDLite(context.Context, int64) (*Group, error) {
+	return g.group, nil
+}
+
+func TestLauncherImageOpenEnrollmentStillRequiresConsentAndGroup(t *testing.T) {
+	cfg := &config.Config{LauncherImage: config.LauncherImageConfig{AllDevices: true, GroupID: 14, Models: "gpt-image-2"}}
+	group := &Group{ID: 14, Status: StatusActive, SubscriptionType: SubscriptionTypeStandard, Platform: PlatformOpenAI, AllowImageGeneration: true}
+	svc := &APIKeyService{cfg: cfg, apiKeyRepo: launcherImageScopeKeys{}, groupRepo: launcherImageScopeGroups{group: group}}
+	user := &User{ID: 7, Balance: 5, Status: StatusActive}
+	grant := LauncherGrant{UserID: user.ID, KeyID: 42}
+	status := func() *LauncherImageStatus { return svc.launcherImageStatus(context.Background(), grant, user) }
+
+	available := status()
+	require.NotNil(t, available)
+	require.True(t, available.Available)
+	require.False(t, available.Enabled)
+	require.False(t, available.CanSubmit)
+	require.Equal(t, []string{"gpt-image-2"}, available.Models)
+
+	group.AllowImageGeneration = false
+	require.False(t, status().Available)
+	group.AllowImageGeneration = true
+	user.RestrictPublicGroups = true
+	require.False(t, status().Available)
+	user.RestrictPublicGroups = false
+	cfg.LauncherImage.Models = ""
+	require.False(t, status().Available)
+
+	cfg.LauncherImage.AllDevices = false
+	cfg.LauncherImage.DeviceIDs = map[int64]struct{}{41: {}}
+	require.Nil(t, status())
+	grant.ImageEnabled = true
+	require.Equal(t, &LauncherImageStatus{Enabled: true}, status())
+}
+
 func TestLauncherImagePolicy(t *testing.T) {
 	cfg := config.LauncherImageConfig{GroupID: 14, Models: "gpt-image-2, gpt-image-2.5-sunburst,gpt-image-2.5-flare,gpt-image-2"}
 	require.Equal(t, []string{"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare"}, launcherImageModels(cfg))

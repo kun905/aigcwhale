@@ -76,6 +76,11 @@ func (s *APIKeyService) launcherImageDeviceAllowed(deviceID int64) bool {
 	if deviceID <= 0 || s.cfg == nil {
 		return false
 	}
+	// Open enrollment only changes the device scope. Pairing, consent,
+	// group authorization and billing checks still run on their usual paths.
+	if s.cfg.LauncherImage.AllDevices {
+		return true
+	}
 	_, listed := s.cfg.LauncherImage.DeviceIDs[deviceID]
 	return listed
 }

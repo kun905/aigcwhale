@@ -323,24 +323,27 @@ type BatchImageConfig struct {
 // LauncherImageConfig selects an existing image group, never supplied by the device.
 // A zero ID leaves the feature off. Models must be explicitly enabled.
 type LauncherImageConfig struct {
-	// Private pilot: no device is eligible without an explicit allowlist.
-	DeviceIDs map[int64]struct{} `mapstructure:"-" json:"-"`
-	GroupID   int64              `mapstructure:"group_id"`
-	Models    string             `mapstructure:"models"`
+	// Scope never replaces device authentication, consent or billing checks.
+	AllDevices bool               `mapstructure:"-" json:"-"`
+	DeviceIDs  map[int64]struct{} `mapstructure:"-" json:"-"`
+	GroupID    int64              `mapstructure:"group_id"`
+	Models     string             `mapstructure:"models"`
 }
 
-// LauncherImageDeviceIDs is deliberately read separately from Viper's
-// weakly typed decoding. An explicitly empty environment value must not
-// fall back to YAML. Missing and invalid lists both deny all devices.
-func loadLauncherImageDeviceIDs() map[int64]struct{} {
+// Only the exact environment value "all-paired" can open enrollment to
+// every paired device. Never infer it from an empty list or YAML coercion.
+func loadLauncherImageScope() (map[int64]struct{}, bool) {
 	const key = "launcher_image.device_ids"
 	raw, configured := os.LookupEnv("LAUNCHER_IMAGE_DEVICE_IDS")
+	if configured && raw == "all-paired" {
+		return nil, true
+	}
 	if !configured {
 		raw, _ = viper.Get(key).(string)
 	}
 	ids := make(map[int64]struct{})
 	if strings.TrimSpace(raw) == "" {
-		return ids
+		return ids, false
 	}
 	for _, token := range strings.Split(raw, ",") {
 		token = strings.TrimSpace(token)
@@ -348,11 +351,11 @@ func loadLauncherImageDeviceIDs() map[int64]struct{} {
 		_, duplicate := ids[id]
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != token || duplicate {
 			slog.Warn("invalid launcher_image.device_ids, disabling launcher images for every device")
-			return map[int64]struct{}{}
+			return map[int64]struct{}{}, false
 		}
 		ids[id] = struct{}{}
 	}
-	return ids
+	return ids, false
 }
 
 // ImageStorageConfig 配置异步图片任务结果上传的 S3 兼容对象存储。
@@ -2024,7 +2027,7 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	if err := viper.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("unmarshal config error: %w", err)
 	}
-	cfg.LauncherImage.DeviceIDs = loadLauncherImageDeviceIDs()
+	cfg.LauncherImage.DeviceIDs, cfg.LauncherImage.AllDevices = loadLauncherImageScope()
 	if trustedProxiesEnvConfigured {
 		cfg.Server.TrustedProxies = normalizeStringSlice(strings.Split(trustedProxiesEnv, ","))
 	}

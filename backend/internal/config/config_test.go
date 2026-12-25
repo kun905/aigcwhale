@@ -154,6 +154,12 @@ func TestLauncherImageDeviceIDs(t *testing.T) {
 		{"yaml list", "  device_ids: [9,12]", absent, deny},
 		{"yaml numeric", "  device_ids: 9", absent, deny},
 		{"yaml wildcard", "  device_ids: \"*\"", absent, deny},
+		{"yaml cannot open enrollment", "  device_ids: \"all-paired\"", absent, deny},
+		{"wildcard", "", "*", deny},
+		{"all is not a scope", "", "all", deny},
+		{"mixed modes", "", "all-paired,9", deny},
+		{"padded mode", "", " all-paired ", deny},
+		{"wrong case", "", "ALL-PAIRED", deny},
 		{"env", "", "9,12", allow},
 		{"env overrides yaml", "  device_ids: \"4\"", " 9 , 12 ", allow},
 		{"empty env overrides yaml", "  device_ids: \"4\"", "", deny},
@@ -183,8 +189,29 @@ func TestLauncherImageDeviceIDs(t *testing.T) {
 			cfg, err := Load()
 			require.NoError(t, err)
 			require.Equal(t, tc.want, cfg.LauncherImage.DeviceIDs)
+			require.False(t, cfg.LauncherImage.AllDevices)
 		})
 	}
+}
+
+func TestLauncherImageAllPairedOptIn(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("launcher_image:\n  group_id: 14\n  models: gpt-image-2\n  device_ids: \"9\"\n"), 0600))
+	t.Setenv("CONFIG_FILE", path)
+	t.Setenv("LAUNCHER_IMAGE_DEVICE_IDS", "all-paired")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, cfg.LauncherImage.AllDevices)
+	require.Empty(t, cfg.LauncherImage.DeviceIDs)
+	require.EqualValues(t, 14, cfg.LauncherImage.GroupID)
+	require.Equal(t, "gpt-image-2", cfg.LauncherImage.Models)
+
+	t.Setenv("LAUNCHER_IMAGE_DEVICE_IDS", "")
+	cfg, err = Load()
+	require.NoError(t, err)
+	require.False(t, cfg.LauncherImage.AllDevices)
+	require.Empty(t, cfg.LauncherImage.DeviceIDs)
 }
 
 func TestLoadMinOutputTokensFromEnv(t *testing.T) {
