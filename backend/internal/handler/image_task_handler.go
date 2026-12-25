@@ -21,13 +21,17 @@ import (
 )
 
 type AsyncImageHandler struct {
-	tasks   *service.ImageTaskService
-	openAI  *OpenAIGatewayHandler
-	execute func(platform string, c *gin.Context)
+	tasks          *service.ImageTaskService
+	openAI         *OpenAIGatewayHandler
+	execute        func(platform string, c *gin.Context)
+	launcherResult *launcherResultReader
 }
 
 func NewAsyncImageHandler(tasks *service.ImageTaskService, openAI *OpenAIGatewayHandler) *AsyncImageHandler {
 	h := &AsyncImageHandler{tasks: tasks, openAI: openAI}
+	if openAI != nil && openAI.cfg != nil {
+		h.launcherResult = newLauncherResultReader(openAI.cfg)
+	}
 	h.execute = h.executeWithGateway
 	return h
 }

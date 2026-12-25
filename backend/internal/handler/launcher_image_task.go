@@ -278,6 +278,14 @@ func (h *AsyncImageHandler) SubmitLocal(c *gin.Context) {
 	// Never forward upstream headers, errors, signed URLs or revised prompts.
 	status := inner.Writer.Status()
 	encoded, reason := capture.validatedResult(status)
+	// Only an already executed, billable device operation may deliver a
+	// provider-hosted result. Never forward links or issue a second POST.
+	if reason == "url_only" && capture.submitUsage != nil && h.launcherResult != nil {
+		encoded, reason = h.launcherResult.read(c.Request.Context(), capture.buf.Bytes())
+		if reason == "" {
+			requestLogger(c, "handler.launcher_image").Info("launcher.image.link_delivered")
+		}
+	}
 	if encoded != "" {
 		// A completed upstream request is not proof of a usable image. Submit
 		// usage only after validating the exact bytes we will send. As for the
@@ -291,6 +299,12 @@ func (h *AsyncImageHandler) SubmitLocal(c *gin.Context) {
 	requestLogger(c, "handler.launcher_image").Warn("launcher.image.delivery_rejected",
 		zap.String("reason", reason), zap.Int("inner_status", status),
 		zap.Int("captured_bytes", capture.buf.Len()), zap.Bool("overflow", capture.overflow))
+	if status == http.StatusOK {
+		// A fixed receipt distinguishes rejection before settlement from a
+		// proxy failure, cancellation or disconnection after settlement.
+		imageTaskJSONError(c, http.StatusBadGateway, "image_delivery_rejected", "image not delivered; usage not submitted")
+		return
+	}
 	if status < 400 || status > 599 {
 		status = http.StatusBadGateway
 	}

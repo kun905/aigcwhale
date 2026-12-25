@@ -1132,8 +1132,8 @@ func (s *OpenAIGatewayService) handleOpenAIImagesNonStreamingResponse(
 	if err != nil {
 		return OpenAIUsage{}, 0, nil, err
 	}
-	// Device credentials only authorize inline results. Never follow a
-	// provider URL, even if this account opts into URL backfill for others.
+	// Do not run the general backfill policy for device credentials. Only
+	// SubmitLocal can consume a single result after validating the envelope.
 	if key := getAPIKeyFromContext(c); key == nil || !key.LauncherImage {
 		body = s.backfillOpenAIImagesB64JSON(ctx, account, parsed, body)
 	}

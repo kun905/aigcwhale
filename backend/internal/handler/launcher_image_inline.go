@@ -51,32 +51,38 @@ func normalizeLauncherImage(body []byte) (canonicalBase64 string, reason string)
 	if len(raw) > launcherMaxReferenceBytes {
 		return "", "image_too_large"
 	}
+	if reason := validateLauncherImageBytes(raw, declared); reason != "" {
+		return "", reason
+	}
+	// Preserve the original encoded bytes, adding only missing padding.
+	padding := base64.StdEncoding.EncodedLen(len(raw)) - len(payload)
+	return payload + strings.Repeat("=", padding), ""
+}
+
+func validateLauncherImageBytes(raw []byte, declared string) string {
 	mime := http.DetectContentType(raw)
 	if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
-		return "", "not_image"
+		return "not_image"
 	}
 	if declared != "" && declared != mime {
-		return "", "format_mismatch"
+		return "format_mismatch"
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil || mime != "image/"+format {
-		return "", "corrupt_image"
+		return "corrupt_image"
 	}
 	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16<<20 {
-		return "", "invalid_dimensions"
+		return "invalid_dimensions"
 	}
 	if !launcherSingleFrame(raw, format) {
-		return "", "corrupt_image"
+		return "corrupt_image"
 	}
 	// DecodeConfig alone accepts truncated IDAT, incomplete JPEG scans, etc.
 	img, decodedFormat, err := image.Decode(bytes.NewReader(raw))
 	if err != nil || decodedFormat != format || img.Bounds().Dx() != cfg.Width || img.Bounds().Dy() != cfg.Height {
-		return "", "corrupt_image"
+		return "corrupt_image"
 	}
-	// Strict standard base64 with whitespace removed is already canonical.
-	// Add missing padding without allocating a second large encoding buffer.
-	padding := base64.StdEncoding.EncodedLen(len(raw)) - len(payload)
-	return payload + strings.Repeat("=", padding), ""
+	return ""
 }
 
 // Iterate lazily so huge arrays of small elements do not allocate a slice of
@@ -144,8 +150,8 @@ func launcherInlinePayload(root gjson.Result) (payload, declared, reason string)
 			return true
 		}
 		if k.Str == "url" && (strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")) {
-			// Some providers attach a signed URL beside inline bytes. Do not
-			// resolve, fetch, persist or pass through this field.
+			// Inline data always wins. Only a sole remote result is eligible
+			// for the launcher's separate, bounded delivery step.
 			remote = true
 			return true
 		}
