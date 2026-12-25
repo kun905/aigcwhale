@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"image"
@@ -22,6 +21,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 	_ "golang.org/x/image/webp"
 )
 
@@ -32,6 +32,7 @@ func validLauncherRequestID(id string) bool {
 
 const launcherMaxReferenceBytes = 12 << 20
 const launcherImageOriginalPath = "launcher_image_original_path"
+const launcherCaptureKey = "launcher_image_capture"
 
 // LauncherImageBodyLimit also applies before model and group middleware
 // preread the request for validation.
@@ -253,8 +254,8 @@ func (h *AsyncImageHandler) SubmitLocal(c *gin.Context) {
 	}
 
 	// Use the normal synchronous moderation, scheduling and billing path.
-	// Keep client cancellation and the ingress memory reservation. GPT Image
-	// defaults to base64 and may reject a DALL-E response_format parameter.
+	// Keep client cancellation and the ingress memory reservation. Only the
+	// upstream adapter may select a provider-specific response format.
 	inner := c.Copy()
 	inner.Set(launcherImageOriginalPath, c.Request.URL.Path)
 	r := c.Request.Clone(c.Request.Context())
@@ -269,31 +270,41 @@ func (h *AsyncImageHandler) SubmitLocal(c *gin.Context) {
 	}
 	inner.Request = r
 	capture := &launcherImageCapture{header: make(http.Header)}
+	inner.Set(launcherCaptureKey, capture)
 	writerCtx, _ := gin.CreateTestContext(capture)
 	inner.Writer = writerCtx.Writer
 	h.execute(service.PlatformOpenAI, inner)
 
 	// Never forward upstream headers, errors, signed URLs or revised prompts.
 	status := inner.Writer.Status()
-	if status == http.StatusOK && !capture.overflow {
-		if encoded := launcherInlineImage(capture.buf.Bytes()); encoded != "" {
-			c.JSON(http.StatusOK, gin.H{"data": []gin.H{{"b64_json": encoded}}})
-			return
+	encoded, reason := capture.validatedResult(status)
+	if encoded != "" {
+		// A completed upstream request is not proof of a usable image. Submit
+		// usage only after validating the exact bytes we will send. As for the
+		// ordinary endpoint, a later client disconnect cannot undo settlement.
+		if capture.submitUsage != nil {
+			capture.submitUsage()
 		}
+		c.JSON(http.StatusOK, gin.H{"data": []gin.H{{"b64_json": encoded}}})
+		return
 	}
+	requestLogger(c, "handler.launcher_image").Warn("launcher.image.delivery_rejected",
+		zap.String("reason", reason), zap.Int("inner_status", status),
+		zap.Int("captured_bytes", capture.buf.Len()), zap.Bool("overflow", capture.overflow))
 	if status < 400 || status > 599 {
 		status = http.StatusBadGateway
 	}
 	imageTaskJSONError(c, status, "image_response_error", "image unavailable; check usage before starting another request")
 }
 
-// Discard oversized responses without interrupting the normal usage recording.
+// Keep the request claim intact even when the upstream result is unusable.
 const launcherMaxResponseBytes = (launcherMaxReferenceBytes * 4 / 3) + (64 << 10)
 
 type launcherImageCapture struct {
-	header   http.Header
-	buf      bytes.Buffer
-	overflow bool
+	header      http.Header
+	buf         bytes.Buffer
+	overflow    bool
+	submitUsage func()
 }
 
 func (w *launcherImageCapture) Header() http.Header { return w.header }
@@ -307,27 +318,29 @@ func (w *launcherImageCapture) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
-func launcherInlineImage(body []byte) string {
-	var result struct {
-		Data []struct {
-			B64 string `json:"b64_json"`
-		} `json:"data"`
+func (w *launcherImageCapture) validatedResult(status int) (string, string) {
+	if status != http.StatusOK {
+		return "", "upstream_status"
 	}
-	if json.Unmarshal(body, &result) != nil || len(result.Data) != 1 {
-		return ""
+	if w.overflow {
+		return "", "response_too_large"
 	}
-	encoded := result.Data[0].B64
-	if encoded == "" || len(encoded) > base64.StdEncoding.EncodedLen(launcherMaxReferenceBytes) {
-		return ""
+	return normalizeLauncherImage(w.buf.Bytes())
+}
+
+// submitImageUsage preserves the ordinary Images billing path. For the
+// launcher, SubmitLocal owns the only decision to commit the usage task.
+func (h *OpenAIGatewayHandler) submitImageUsage(c *gin.Context, key *service.APIKey, task service.UsageRecordTask) {
+	ctx := c.Request.Context()
+	if !key.LauncherImage {
+		h.submitMandatoryUsageRecordTask(ctx, task)
+		return
 	}
-	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
-	if err != nil || len(data) > launcherMaxReferenceBytes {
-		return ""
+	v, _ := c.Get(launcherCaptureKey)
+	capture, ok := v.(*launcherImageCapture)
+	if !ok || capture == nil || capture.submitUsage != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || (format != "png" && format != "jpeg" && format != "webp") ||
-		cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16<<20 {
-		return ""
-	}
-	return encoded
+	capture.submitUsage = func() { h.submitMandatoryUsageRecordTask(ctx, task) }
 }

@@ -792,7 +792,14 @@ func (s *OpenAIGatewayService) forwardOpenAIImagesAPIKey(
 		parsed.Endpoint,
 		account.Type,
 	)
-	forwardBody, forwardContentType, err := rewriteOpenAIImagesModel(body, parsed.ContentType, upstreamModel)
+	// Some compatible relays return only a URL unless the original request
+	// asks for inline output. Apply this on the upstream copy only. Native
+	// GPT Image endpoints can reject response_format, and a retry can bill twice.
+	key := getAPIKeyFromContext(c)
+	requestBase64 := key != nil && key.LauncherImage && !parsed.Stream && parsed.ResponseFormat == "" &&
+		parsed.Model == "gpt-image-2" && upstreamModel == parsed.Model &&
+		account.IsOpenAIApiKey() && isCustomOpenAITierEndpoint(account.GetOpenAIBaseURL())
+	forwardBody, forwardContentType, err := rewriteOpenAIImagesModel(body, parsed.ContentType, upstreamModel, requestBase64)
 	if err != nil {
 		return nil, err
 	}
@@ -1018,24 +1025,29 @@ func buildOpenAIImagesURL(base string, endpoint string) string {
 	return buildOpenAIEndpointURL(base, endpoint)
 }
 
-func rewriteOpenAIImagesModel(body []byte, contentType string, model string) ([]byte, string, error) {
+func rewriteOpenAIImagesModel(body []byte, contentType string, model string, requestBase64 bool) ([]byte, string, error) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return body, contentType, nil
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err == nil && strings.EqualFold(mediaType, "multipart/form-data") {
-		rewrittenBody, rewrittenType, rewriteErr := rewriteOpenAIImagesMultipartModel(body, contentType, model)
-		return rewrittenBody, rewrittenType, rewriteErr
+		return rewriteOpenAIImagesMultipartModel(body, contentType, model, requestBase64)
 	}
 	rewritten, err := sjson.SetBytes(body, "model", model)
 	if err != nil {
 		return nil, "", fmt.Errorf("rewrite image request model: %w", err)
 	}
+	if requestBase64 {
+		rewritten, err = sjson.SetBytes(rewritten, "response_format", "b64_json")
+		if err != nil {
+			return nil, "", fmt.Errorf("set image response format: %w", err)
+		}
+	}
 	return rewritten, contentType, nil
 }
 
-func rewriteOpenAIImagesMultipartModel(body []byte, contentType string, model string) ([]byte, string, error) {
+func rewriteOpenAIImagesMultipartModel(body []byte, contentType string, model string, requestBase64 bool) ([]byte, string, error) {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
 		return nil, "", fmt.Errorf("parse multipart content-type: %w", err)
@@ -1086,6 +1098,11 @@ func rewriteOpenAIImagesMultipartModel(body []byte, contentType string, model st
 	if !modelWritten {
 		if err := writer.WriteField("model", model); err != nil {
 			return nil, "", fmt.Errorf("append multipart model field: %w", err)
+		}
+	}
+	if requestBase64 {
+		if err := writer.WriteField("response_format", "b64_json"); err != nil {
+			return nil, "", fmt.Errorf("set multipart image response format: %w", err)
 		}
 	}
 	if err := writer.Close(); err != nil {

@@ -60,7 +60,7 @@ func (l *launcherTestLedger) LookupLauncherImageRequest(_ context.Context, owner
 const (
 	launcherGenerate = "/v1/images/generations/local"
 	launcherEdit     = "/v1/images/edits/local"
-	launcherTestPNG  = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xn4kAAAAASUVORK5CYII="
+	launcherTestPNG  = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC"
 	launcherExample  = `{"model":"gpt-image-2","prompt":"云朵","size":"auto","n":1}`
 )
 
@@ -269,6 +269,59 @@ func TestLauncherImageDisablesOpsBodyCaptureBeforeAuth(t *testing.T) {
 		})
 		require.Equal(t, http.StatusUnauthorized, launcherPost(router, path, "", "application/json", nil).Code)
 	}
+}
+
+func TestLauncherImageBillingRequiresUsableResult(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		body     string
+		status   int
+		wantCost int64
+	}{
+		{"png", `{"data":[{"b64_json":"` + launcherTestPNG + `"}]}`, 200, 1},
+		{"inline data URI", `{"data":[{"url":"data:image/png;base64,` + launcherTestPNG + `"}]}`, 200, 1},
+		{"external URL only", `{"data":[{"url":"https://cdn.example.invalid/private"}]}`, 200, 0},
+		{"truncated png", `{"data":[{"b64_json":"` + launcherTestPNG[:60] + `"}]}`, 200, 0},
+		{"invalid json", `{"data":[`, 200, 0},
+		{"unexpected status", `{"data":[{"b64_json":"` + launcherTestPNG + `"}]}`, 502, 0},
+		{"multiple", `{"data":[{"b64_json":"` + launcherTestPNG + `"},{"b64_json":"` + launcherTestPNG + `"}]}`, 200, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := &launcherTestLedger{}
+			var submissions, charges atomic.Int64
+			gw := new(OpenAIGatewayHandler)
+			h := &AsyncImageHandler{tasks: service.NewImageTaskService(nil).WithLauncherRequests(ledger), execute: func(_ string, c *gin.Context) {
+				submissions.Add(1)
+				c.Data(tc.status, "application/json", []byte(tc.body))
+				key, ok := middleware.GetAPIKeyFromContext(c)
+				require.True(t, ok)
+				gw.submitImageUsage(c, key, func(context.Context) { charges.Add(1) })
+				require.Zero(t, charges.Load(), "billing before the outer response was validated")
+			}}
+			router := launcherImageRouter(h, 9, true)
+			id := uuid.NewString()
+			send := func() *httptest.ResponseRecorder {
+				return launcherPost(router, launcherGenerate, id, "application/json", []byte(launcherExample))
+			}
+			w := send()
+			if tc.wantCost == 1 {
+				require.Equal(t, 200, w.Code)
+				require.JSONEq(t, `{"data":[{"b64_json":"`+launcherTestPNG+`"}]}`, w.Body.String())
+			} else {
+				require.Equal(t, 502, w.Code)
+				require.NotContains(t, w.Body.String(), "private")
+			}
+			require.Equal(t, tc.wantCost, charges.Load())
+			require.Equal(t, http.StatusConflict, send().Code)
+			require.EqualValues(t, 1, submissions.Load())
+			require.Equal(t, tc.wantCost, charges.Load())
+		})
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+	charged := false
+	new(OpenAIGatewayHandler).submitImageUsage(c, &service.APIKey{}, func(context.Context) { charged = true })
+	require.True(t, charged, "ordinary API billing must not depend on launcher validation")
 }
 
 type launcherWiredRepo struct {
