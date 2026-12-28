@@ -17,13 +17,13 @@ var (
 // RHVideoTask contains the billing snapshot and routing identity. Never persist
 // the client's input media, prompt or upstream credentials here.
 type RHVideoTask struct {
-	ID, IdempotencyKey, RequestHash      string
-	UserID, APIKeyID, GroupID, AccountID int64
-	Model, UpstreamModel, Resolution     string
-	DurationSeconds                      int
-	HoldUSD, RateMultiplier              float64
-	// TotalCost is the unmarked-up price, ActualCost the settled customer
-	// charge and CostUSD the amount reported by the provider.
+	ID, IdempotencyKey, RequestHash            string
+	UserID, APIKeyID, GroupID, AccountID       int64
+	Model, UpstreamModel, Resolution           string
+	DurationSeconds                            int
+	HoldBalance, RateMultiplier, BalancePerUSD float64
+	// Only CostUSD is in provider dollars. HoldBalance, TotalCost (before
+	// group markup) and ActualCost are all in the site's balance units.
 	TotalCost, ActualCost, CostUSD          float64
 	Status, UpstreamID, VideoURL, ErrorCode string
 	PollAttempts                            int

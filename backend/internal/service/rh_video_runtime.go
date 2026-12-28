@@ -98,6 +98,10 @@ func (r *RHVideoRuntime) Replay(ctx context.Context, k *APIKey, idem string, bod
 	return t, nil
 }
 
+// RHVideoBalancePerUSD converts the provider's USD amounts into site balance
+// units before applying the group's selling multiplier.
+const RHVideoBalancePerUSD = 7
+
 // Estimates affect only the temporary reservation. Never use them as the price.
 // Reserve extra input time for reference clips because their duration is unknown.
 func rhVideoHold(in *RHVideoInput, rate float64) float64 {
@@ -116,7 +120,7 @@ func rhVideoHold(in *RHVideoInput, rate float64) float64 {
 	if len(in.payload.VideoURLs) == 0 {
 		extra = 0
 	}
-	return math.Round(float64(in.Seconds+extra)*perSecond*rate*1e8) / 1e8
+	return math.Round(float64(in.Seconds+extra)*perSecond*RHVideoBalancePerUSD*rate*1e8) / 1e8
 }
 
 func (r *RHVideoRuntime) Create(ctx context.Context, k *APIKey, a *Account, model, idem string, body []byte) (*RHVideoTask, error) {
@@ -140,7 +144,8 @@ func (r *RHVideoRuntime) Create(ctx context.Context, k *APIKey, a *Account, mode
 	}
 	t := &RHVideoTask{ID: "rhv_" + uuid.NewString(), RequestHash: rhHash(body), Model: model, UpstreamModel: in.Model,
 		UserID: k.UserID, APIKeyID: k.ID, GroupID: *k.GroupID, AccountID: a.ID, DurationSeconds: in.Seconds,
-		Resolution: in.Resolution, RateMultiplier: k.Group.RateMultiplier, HoldUSD: rhVideoHold(in, k.Group.RateMultiplier)}
+		Resolution: in.Resolution, RateMultiplier: k.Group.RateMultiplier,
+		BalancePerUSD: RHVideoBalancePerUSD, HoldBalance: rhVideoHold(in, k.Group.RateMultiplier)}
 	if idem != "" {
 		t.IdempotencyKey = rhHash([]byte(idem))
 	}

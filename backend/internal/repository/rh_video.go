@@ -21,7 +21,7 @@ const rhTaskPrefix = `
     t.id, COALESCE(t.idempotency_key,''), t.request_hash,
     t.user_id,t.api_key_id,t.group_id,t.account_id,
     t.model,t.upstream_model,t.resolution,t.duration_seconds,
-    t.hold_usd,t.rate_multiplier,t.total_cost,t.actual_cost,COALESCE(t.cost_usd,0),
+    t.hold_usd,t.rate_multiplier,t.balance_per_usd,t.total_cost,t.actual_cost,COALESCE(t.cost_usd,0),
     t.status,COALESCE(t.upstream_id,''),`
 const rhTaskSuffix = `,COALESCE(t.error_code,''),t.poll_attempts,t.created_at,t.updated_at`
 const rhTaskColumns = rhTaskPrefix + `
@@ -36,7 +36,7 @@ func scanRHVideo(row interface{ Scan(...any) error }) (*service.RHVideoTask, err
 	err := row.Scan(&t.ID, &t.IdempotencyKey, &t.RequestHash,
 		&t.UserID, &t.APIKeyID, &t.GroupID, &t.AccountID,
 		&t.Model, &t.UpstreamModel, &t.Resolution, &t.DurationSeconds,
-		&t.HoldUSD, &t.RateMultiplier, &t.TotalCost, &t.ActualCost, &t.CostUSD,
+		&t.HoldBalance, &t.RateMultiplier, &t.BalancePerUSD, &t.TotalCost, &t.ActualCost, &t.CostUSD,
 		&t.Status, &t.UpstreamID, &t.VideoURL, &t.ErrorCode,
 		&t.PollAttempts, &t.CreatedAt, &t.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -68,7 +68,7 @@ func (s *rhVideoStore) GetByIdempotencyKey(ctx context.Context, idemKey string, 
 // Holds are persisted with the task before the first upstream request.
 func (s *rhVideoStore) Reserve(ctx context.Context, t *service.RHVideoTask, userLimit, accountLimit int) (*service.RHVideoTask, bool, error) {
 	if t == nil || !strings.HasPrefix(t.ID, "rhv_") || t.RequestHash == "" ||
-		!validRHAmount(t.HoldUSD) || t.HoldUSD <= 0 ||
+		t.BalancePerUSD != service.RHVideoBalancePerUSD || !validRHAmount(t.HoldBalance) || t.HoldBalance <= 0 ||
 		!validRHAmount(t.RateMultiplier) || t.RateMultiplier <= 0 {
 		return nil, false, service.ErrRHVideoUnsupported
 	}
@@ -132,10 +132,10 @@ func (s *rhVideoStore) Reserve(ctx context.Context, t *service.RHVideoTask, user
 	saved, err := scanRHVideo(tx.QueryRowContext(ctx, `
         INSERT INTO rh_video_tasks AS t
         (id,idempotency_key,request_hash,user_id,api_key_id,group_id,account_id,
-         model,upstream_model,resolution,duration_seconds,hold_usd,rate_multiplier)
-        VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         model,upstream_model,resolution,duration_seconds,hold_usd,rate_multiplier,balance_per_usd)
+        VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
         RETURNING `+rhTaskColumns, t.ID, t.IdempotencyKey, t.RequestHash, t.UserID, t.APIKeyID, t.GroupID, t.AccountID,
-		t.Model, t.UpstreamModel, t.Resolution, t.DurationSeconds, t.HoldUSD, t.RateMultiplier))
+		t.Model, t.UpstreamModel, t.Resolution, t.DurationSeconds, t.HoldBalance, t.RateMultiplier, t.BalancePerUSD))
 	if err != nil {
 		return nil, false, err
 	}
@@ -208,7 +208,7 @@ func (s *rhVideoStore) Claim(ctx context.Context, limit int, lease time.Duration
                 AND v.video_url IS NOT NULL AND v.cost_usd IS NOT NULL
                 AND EXISTS (SELECT 1 FROM users u WHERE u.id=v.user_id
                     AND u.frozen_balance>=v.hold_usd
-                    AND u.balance>=ROUND(v.cost_usd*v.rate_multiplier,8)-v.hold_usd)
+                    AND u.balance>=ROUND(v.total_cost*v.rate_multiplier,8)-v.hold_usd)
             )
         )
         ORDER BY v.next_poll_at,v.id LIMIT $1 FOR UPDATE OF v SKIP LOCKED

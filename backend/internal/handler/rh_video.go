@@ -64,7 +64,8 @@ func (h *OpenAIGatewayHandler) writeRHVideo(c *gin.Context, t *service.RHVideoTa
 	out := gin.H{"id": t.ID, "model": t.Model, "status": t.Status, "created_at": t.CreatedAt.Unix(), "duration": t.DurationSeconds, "resolution": t.Resolution}
 	switch t.Status {
 	case "succeeded":
-		out["usage"] = gin.H{"cost_usd": t.ActualCost}
+		// Keep the legacy *_usd fields as wallet aliases for existing clients.
+		out["usage"] = gin.H{"cost_balance": t.ActualCost, "cost_usd": t.ActualCost}
 		if t.VideoURL != "" && time.Since(t.UpdatedAt) < 24*time.Hour {
 			out["content"] = gin.H{"video_url": t.VideoURL}
 		} else {
@@ -73,17 +74,19 @@ func (h *OpenAIGatewayHandler) writeRHVideo(c *gin.Context, t *service.RHVideoTa
 	case "failed":
 		out["error"] = gin.H{"code": t.ErrorCode, "message": "Video generation failed. The authorization hold was released."}
 	case "review":
-		if t.ErrorCode=="insufficient_settlement_balance" {
- out["error"]=gin.H{"code":t.ErrorCode,"message":"Top up your balance promptly. Settlement retries for 24 hours after completion. Do not resubmit."}
- }else{
- out["error"] = gin.H{"code": "review_required", "message": "Settlement pending. Contact support with this task ID. Do not resubmit."}
- }
-		out["hold_usd"] = t.HoldUSD
+		if t.ErrorCode == "insufficient_settlement_balance" {
+			out["error"] = gin.H{"code": t.ErrorCode, "message": "Top up your balance promptly. Settlement retries for 24 hours after completion. Do not resubmit."}
+		} else {
+			out["error"] = gin.H{"code": "review_required", "message": "Settlement pending. Contact support with this task ID. Do not resubmit."}
+		}
+		out["hold_balance"] = t.HoldBalance
+		out["hold_usd"] = t.HoldBalance
 	default:
 		if t.Status == "submitting" {
 			out["status"] = "queued"
 		}
-		out["hold_usd"] = t.HoldUSD
+		out["hold_balance"] = t.HoldBalance
+		out["hold_usd"] = t.HoldBalance
 		c.Header("Retry-After", "10")
 	}
 	c.JSON(http.StatusOK, out)

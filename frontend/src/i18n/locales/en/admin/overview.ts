@@ -1155,7 +1155,7 @@ export default {
         preset: 'RunningHub global video group',
         hint: 'Enable media access and allowlist 7 Seedance models. You may deselect models. Keep only models from this preset for a video-only group.',
         active: 'Video only · {count} selected',
-        billing: 'Users pay the actual RunningHub cost in USD × the group rate multiplier. Per-second prices and user-specific multipliers do not apply.',
+        billing: 'Balance charge = actual RunningHub cost in USD × 7 × the group multiplier at submission. Each $1 of site balance represents CNY 1. At 1.5×, USD 0.20 costs 2.10 balance units. Holds use the same conversion. Per-second prices and user-specific multipliers do not apply.',
         setup: 'Link a dedicated OpenAI API Key account with a RunningHub global key. Enable only Seedance (Ark). No model mapping is needed. Set the Base URL to',
         limits: 'Users choose this group under OpenAI for a balance key. Leave Quota Limit blank and Rate Limit off. Only upstream accounts without spending caps and users without OpenAI platform limits are supported.',
         mixed: 'Other models or wildcards are selected. Keep only Seedance models from this preset.',

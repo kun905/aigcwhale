@@ -12,6 +12,22 @@ import (
 
 type rhWorkerRepo struct{ AccountRepository }
 
+func TestRHVideoWalletHolds(t *testing.T) {
+	for _, tc := range []struct {
+		model, resolution string
+		rate, want        float64
+	}{
+		{"seedance-2.0-global-mini", "480p", 1.5, 2.10},
+		{"seedance-2.0-global-mini", "720p", 1.5, 4.20},
+		{"seedance-2.0-global-mini", "480p", 1, 1.40},
+		{"seedance-2.5-global-token", "480p", 1.5, 21},
+		{"seedance-2.6-global-token", "720p", 1.5, 21},
+	} {
+		in := &RHVideoInput{Model: tc.model, Resolution: tc.resolution, Seconds: 4}
+		require.Equal(t, tc.want, rhVideoHold(in, tc.rate), tc.model)
+	}
+}
+
 func (rhWorkerRepo) GetByID(_ context.Context, id int64) (*Account, error) {
 	a := rhAdapterAccount()
 	if id != a.ID {

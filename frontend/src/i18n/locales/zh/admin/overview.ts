@@ -1152,7 +1152,7 @@ export default {
         preset: 'RunningHub 海外视频分组',
         hint: '一键开启媒体权限和白名单，选中 7 个 Seedance 模型。可取消勾选不需要的模型。要保持视频专属，请勿勾选其他模型或通配符。',
         active: '视频专属 · 已选 {count} 个模型',
-        billing: '用户扣费 = RunningHub 实际美元成本 × 本组「费率倍数」。不使用普通视频秒价或用户专属倍率。',
+        billing: '站内扣费 = RunningHub 实际美元费用 × 7 × 提交时的分组倍率。站内 $1 代表人民币 1 元。上游收 0.20 美元、倍率为 1.5 时，扣站内 $2.10。预冻结也按此规则换算。普通视频秒价和用户专属倍率不适用。',
         setup: '关联专用 OpenAI API Key 账号，使用 RunningHub 海外密钥，端点仅勾选 Seedance (Ark)。无需模型映射。Base URL 填写',
         limits: '用户在 OpenAI 分类选本组，使用余额密钥。「额度限制」留空，「速率限制」保持关闭。仅支持未设独立配额的上游账号和未设 OpenAI 平台限额的用户。',
         mixed: '还选中了其他模型或通配符。请仅保留预设中的 Seedance 模型。',

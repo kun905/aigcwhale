@@ -48,8 +48,9 @@ func (s *rhVideoStore) finish(ctx context.Context, id string, success bool, vide
 			return service.ErrRHVideoConflict
 		}
 		res, updateErr := tx.ExecContext(ctx, `UPDATE rh_video_tasks SET status='succeeded',video_url=$2,
-            error_code=NULL, cost_usd=$3::numeric(20,10), total_cost=$3::numeric(20,10),
-            actual_cost=round($3::numeric(20,10)*rate_multiplier,8),
+            error_code=NULL, cost_usd=$3::numeric(20,10),
+            total_cost=$3::numeric(20,10)*balance_per_usd,
+            actual_cost=round($3::numeric(20,10)*balance_per_usd*rate_multiplier,8),
             first_success_at=COALESCE(first_success_at,NOW()),
             next_poll_at=NULL,updated_at=NOW() WHERE id=$1
             AND (first_success_at IS NULL OR first_success_at>clock_timestamp()-INTERVAL '24 hours')
@@ -88,8 +89,8 @@ func (s *rhVideoStore) finish(ctx context.Context, id string, success bool, vide
 		return err
 	}
 	if success {
-		// Do not reapply account multipliers to an amount already measured
-		// on the vendor statement.
+		// Usage and account stats use wallet units. Preserve the original
+		// vendor amount only on the task, and apply no account markup.
 		res, err = tx.ExecContext(ctx, `INSERT INTO usage_logs
             (request_id,user_id,api_key_id,account_id,group_id,model,requested_model,upstream_model,
              video_count,video_resolution,video_duration_seconds,billing_mode,billing_type,request_type,
@@ -97,7 +98,7 @@ func (s *rhVideoStore) finish(ctx context.Context, id string, success bool, vide
              duration_ms,created_at)
             SELECT id,user_id,api_key_id,account_id,group_id,model,model,upstream_model,
                 1,resolution,duration_seconds,'video',$2,$3,
-                cost_usd,total_cost,actual_cost,rate_multiplier,cost_usd,1,
+                total_cost,total_cost,actual_cost,rate_multiplier,total_cost,1,
                 LEAST(2147483647,GREATEST(0,EXTRACT(EPOCH FROM (first_success_at-created_at))*1000))::integer,NOW()
             FROM rh_video_tasks WHERE id=$1 AND first_success_at>clock_timestamp()-INTERVAL '24 hours'`,
 			id, service.BillingTypeBalance, service.RequestTypeSync)
