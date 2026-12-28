@@ -228,7 +228,7 @@ const submit = async (wrapper: ReturnType<typeof mountView>) => {
   return updateGroup.mock.calls[0][1];
 };
 
-describe("GroupsView OpenAI forced service tier", () => {
+describe("GroupsView OpenAI settings", () => {
   beforeEach(() => {
     localStorage.clear();
     listGroups.mockReset();
@@ -244,6 +244,86 @@ describe("GroupsView OpenAI forced service tier", () => {
     getCapacitySummary.mockResolvedValue([]);
     getLiveCapability.mockResolvedValue({ supported: false });
     updateGroup.mockResolvedValue({});
+  });
+
+  describe("RunningHub video preset", () => {
+    const button = '[data-testid="runninghub-video-preset"]';
+    const models = [
+      "rh-seedance-2.0-mini",
+      "rh-seedance-2.0-fast",
+      "rh-seedance-2.0",
+      "rh-seedance-2.5",
+      "rh-seedance-2.5-flash",
+      "rh-seedance-2.6",
+      "rh-seedance-2.6-flash",
+    ];
+
+    it("creates an OpenAI balance group with only the seven models even when candidates arrive late", async () => {
+      listGroups.mockResolvedValue({ items: [], total: 0 });
+      createGroup.mockResolvedValue({});
+      const wrapper = mountView();
+      await flushPromises();
+      await wrapper.get('[data-tour="groups-create-btn"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find(button).exists()).toBe(false);
+      await wrapper.get('[data-tour="group-form-name"]').setValue("Video");
+      await wrapper.get('[data-tour="group-form-multiplier"]').setValue("1.5");
+      let resolveCandidates!: (models: string[]) => void;
+      getModelAllowlistCandidates.mockReturnValueOnce(new Promise<string[]>((resolve) => {
+        resolveCandidates = resolve;
+      }));
+      const platform = wrapper.getComponent('[data-tour="group-form-platform"]');
+      platform.vm.$emit("update:modelValue", "openai");
+      await flushPromises();
+      await wrapper.get(button).trigger("click");
+      resolveCandidates(["gpt-5", models[0]]);
+      await flushPromises();
+      expect(wrapper.text()).toContain("https://www.runninghub.ai/openapi/v2");
+      await wrapper.get("#create-group-form").trigger("submit");
+      await flushPromises();
+      expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+        rate_multiplier: 1.5,
+        allow_image_generation: true,
+        model_allowlist: { enabled: true, models },
+      }));
+      wrapper.unmount();
+    });
+
+    it("leaves a populated allowlist and media permission unchanged on cancellation", async () => {
+      const model_allowlist = { enabled: true, models: ["gpt-*"] };
+      const wrapper = await openEditDialog({ ...sourceGroup, model_allowlist });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+      await wrapper.get(button).trigger("click");
+      expect(confirm).toHaveBeenCalledOnce();
+      confirm.mockRestore();
+      expect(await submit(wrapper)).toMatchObject({ allow_image_generation: false, model_allowlist });
+      wrapper.unmount();
+    });
+
+    it("replaces a saved list only after confirmation and allows deselecting a model", async () => {
+      const wrapper = await openEditDialog({
+        ...sourceGroup,
+        rate_multiplier: 1.25,
+        model_allowlist: { enabled: false, models: ["gpt-*"] },
+      });
+      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+      await wrapper.get(button).trigger("click");
+      expect(confirm).toHaveBeenCalledOnce();
+      confirm.mockRestore();
+      await wrapper.get(`input[aria-label="${models[0]}"]`).setValue(false);
+      expect(await submit(wrapper)).toMatchObject({
+        rate_multiplier: 1.25,
+        allow_image_generation: true,
+        model_allowlist: { enabled: true, models: models.slice(1) },
+      });
+      wrapper.unmount();
+    });
+
+    it("hides the preset for subscriptions", async () => {
+      const wrapper = await openEditDialog({ ...sourceGroup, subscription_type: "subscription" });
+      expect(wrapper.find(button).exists()).toBe(false);
+      wrapper.unmount();
+    });
   });
 
   it("shows both switches off for a group that follows the client", async () => {

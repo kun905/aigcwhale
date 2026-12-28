@@ -113,6 +113,14 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 	}
 	requestModel := requestInfo.Model
+	rhVideo := endpoint == service.SeedanceEndpointCreate && service.IsRHVideoGroup(apiKey.Group)
+	if rhVideo && h.rhVideoPreflight(c, apiKey, requestModel, body) {
+		return
+	}
+	if endpoint == service.SeedanceEndpointCreate && !rhVideo && strings.HasPrefix(strings.ToLower(requestModel), "rh-seedance-") {
+		h.errorResponse(c, http.StatusForbidden, "permission_error", "A dedicated video key is required")
+		return
+	}
 	routingModel := service.NormalizeGrokMediaModelForEndpoint(endpoint, requestModel, requestInfo.HasInputImage())
 	if endpoint.IsGenerationRequest() && strings.TrimSpace(requestModel) == "" {
 		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required")
@@ -178,16 +186,19 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 	}
 
 	// 余额模式在途预留（与计费同口径估算；计费任务扣减余额缓存后才释放）。
-	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body))
-	if inflightErr != nil {
-		status, code, message, retryAfter := billingErrorDetails(inflightErr)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
+	// RunningHub reserves inside a durable transaction for the whole job.
+	if !rhVideo {
+		inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, grokMediaInflightEstimate(endpoint, routingModel, requestInfo, body))
+		if inflightErr != nil {
+			status, code, message, retryAfter := billingErrorDetails(inflightErr)
+			if retryAfter > 0 {
+				c.Header("Retry-After", strconv.Itoa(retryAfter))
+			}
+			h.errorResponse(c, status, code, message)
+			return
 		}
-		h.errorResponse(c, status, code, message)
-		return
+		defer inflightDone()
 	}
-	defer inflightDone()
 
 	sessionSeed := body
 	if len(sessionSeed) == 0 && strings.TrimSpace(requestID) != "" {
@@ -341,6 +352,15 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		)
 
 		account := selection.Account
+		if endpoint == service.SeedanceEndpointCreate && rhVideo != service.IsRHVideoAccount(account) {
+			failedAccountIDs[account.ID] = struct{}{}
+			mediaEligibilityRejected = true
+			if len(failedAccountIDs) >= maxAccountSwitches {
+				h.errorResponse(c, http.StatusServiceUnavailable, "seedance_no_eligible_account", "Check the video's provider and group configuration")
+				return
+			}
+			continue
+		}
 		if endpoint.IsGenerationRequest() && !endpoint.IsSeedance() {
 			eligible, eligibilityReason, eligibilityErr := h.ensureGrokMediaAccountEligibility(requestCtx, account)
 			if !eligible {
@@ -391,6 +411,11 @@ func (h *OpenAIGatewayHandler) handleGrokMedia(c *gin.Context, endpoint service.
 		}
 
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
+		if rhVideo {
+			t, err := h.gatewayService.RHVideo.Create(requestCtx, apiKey, account, requestModel, c.GetHeader("Idempotency-Key"), body)
+			h.writeRHVideo(c, t, err)
+			return
+		}
 		forwardStart := time.Now()
 		writerSizeBeforeForward := c.Writer.Size()
 		result, err := func() (*service.OpenAIForwardResult, error) {

@@ -43,6 +43,7 @@ var (
 	ErrAPIKeyCreateLimited  = infraerrors.TooManyRequests("API_KEY_CREATE_RATE_LIMITED", "too many api keys created recently, please try again later")
 	ErrAPIKeyCountExceeded  = infraerrors.Forbidden("API_KEY_COUNT_EXCEEDED", "api key count limit reached, please delete unused keys first")
 	ErrAPIKeyAuthOverloaded = infraerrors.ServiceUnavailable("API_KEY_AUTH_OVERLOADED", "api key authentication is temporarily overloaded")
+	errRHVideoKeyLimits     = infraerrors.BadRequest("VIDEO_KEY_LIMITS_UNSUPPORTED", "Video keys require an account balance without separate key spending limits")
 	ErrInvalidIPPattern     = infraerrors.BadRequest("INVALID_IP_PATTERN", "invalid IP or CIDR pattern")
 	// ErrAPIKeyExpired        = infraerrors.Forbidden("API_KEY_EXPIRED", "api key has expired")
 	ErrAPIKeyExpired = infraerrors.Forbidden("API_KEY_EXPIRED", "api key 已过期")
@@ -536,6 +537,9 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		if !s.canUserBindGroup(ctx, user, group) {
 			return nil, ErrGroupNotAllowed
 		}
+		if IsRHVideoGroup(group) && (req.Quota > 0 || req.RateLimit5h > 0 || req.RateLimit1d > 0 || req.RateLimit7d > 0) {
+			return nil, errRHVideoKeyLimits
+		}
 	}
 
 	var key string
@@ -847,6 +851,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	// fields 只登记本次请求真正要改的列。quota_used 与 usage_5h/1d/7d 由计费热路径
 	// 原子递增，除非用户显式点了"重置"，否则这里不用快照把它们写回去。
 	var fields APIKeyUpdateFields
+	targetGroup := apiKey.Group
 	// 下面若干分支会顺带把 Status 改回 active（配额扩容、清除过期等），
 	// 所以用原始值比对来决定是否写 status，而不是只看 req.Status。
 	originalStatus := apiKey.Status
@@ -876,6 +881,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 		if apiKey.IsLauncherImageKey() || (strings.HasPrefix(apiKey.Key, launcherBillingPrefix) && !launcherGroupAllowed(group)) {
 			return nil, ErrGroupNotAllowed
 		}
+		targetGroup = group
 		apiKey.GroupID = req.GroupID
 		fields.GroupID = true
 	}
@@ -940,6 +946,9 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 	if req.RateLimit7d != nil {
 		apiKey.RateLimit7d = *req.RateLimit7d
 		fields.RateLimits = true
+	}
+	if (fields.GroupID || fields.Quota || fields.RateLimits) && IsRHVideoGroup(targetGroup) && (apiKey.Quota > 0 || apiKey.HasRateLimits()) {
+		return nil, errRHVideoKeyLimits
 	}
 	resetRateLimit := req.ResetRateLimitUsage != nil && *req.ResetRateLimitUsage
 	if resetRateLimit {

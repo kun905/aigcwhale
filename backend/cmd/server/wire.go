@@ -26,6 +26,7 @@ import (
 
 type Application struct {
 	Server        *http.Server
+	RHVideo       *service.RHVideoRuntime
 	PromptAudit   *securityaudit.PromptService
 	PluginManager *service.PluginManager
 	Cleanup       func()
@@ -57,8 +58,11 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		// Cleanup function provider
 		provideCleanup,
 
+		repository.NewRHVideoStore,
+		service.NewRHVideoRuntime,
+
 		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup"),
+		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "RHVideo", "Cleanup"),
 	)
 	return nil, nil
 }

@@ -1151,6 +1151,17 @@ export default {
         bufferRangeError: 'Safety buffer must be between 0 and 99.99',
         sumTooHigh: 'Min gross margin plus safety buffer must be less than 100%, otherwise every account would be excluded'
       },
+      runningHubVideo: {
+        preset: 'RunningHub global video group',
+        hint: 'Enable media access and allowlist 7 Seedance models. You may deselect models. Keep only models from this preset for a video-only group.',
+        active: 'Video only · {count} selected',
+        billing: 'Users pay the actual RunningHub cost in USD × the group rate multiplier. Per-second prices and user-specific multipliers do not apply.',
+        setup: 'Link a dedicated OpenAI API Key account with a RunningHub global key. Enable only Seedance (Ark). No model mapping is needed. Set the Base URL to',
+        limits: 'Users choose this group under OpenAI for a balance key. Leave Quota Limit blank and Rate Limit off. Only upstream accounts without spending caps and users without OpenAI platform limits are supported.',
+        mixed: 'Other models or wildcards are selected. Keep only Seedance models from this preset.',
+        mediaRequired: 'Enable image generation below to grant the media permission required for video.',
+        confirm: 'Enable media access and replace the current allowlist with 7 RunningHub global video models? Saving will block all other models in this group.'
+      },
       modelAllowlist: {
         title: 'Model Allowlist',
         hint: 'When enabled, models outside the allowlist are rejected with 404 model_not_found, and model listing endpoints only show allowlisted models. Entries support exact model IDs and * wildcards anywhere (e.g., gpt-*-codex). Note: Claude Code probes with haiku-family models for titles/summaries and /messages/count_tokens is also allowlist-controlled, so make sure the small models you need are selected too.',

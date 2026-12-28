@@ -148,6 +148,8 @@ export default {
     groupChangedSuccess: 'Group changed successfully',
     failedToChangeGroup: 'Failed to change group',
     groupRequired: 'Please select a group',
+    videoOnlyHint: 'Keys in this group can only submit and check video tasks. Charges use your account balance and the group multiplier. Leave Quota Limit blank and Rate Limit off.',
+    videoLimitConflict: 'Video groups do not support per-key spending limits. Clear Quota Limit and turn off Rate Limit, or choose a different group.',
     usage: 'Usage',
     today: 'Today',
     total: 'Last 30d',

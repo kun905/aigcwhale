@@ -171,6 +171,11 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 		if abortIfAPIKeyGroupNotAllowed(c, apiKey) {
 			return
 		}
+		videoGroup := service.IsRHVideoGroup(apiKey.Group)
+		if videoGroup && !rhVideoAllowed(c.Request.Method, c.Request.URL.Path) {
+			AbortWithError(c, 403, "VIDEO_KEY_ONLY", "This key is restricted to video generation and task status")
+			return
+		}
 		ctx := context.WithValue(c.Request.Context(), ctxkey.UserID, apiKey.User.ID)
 		// 请求头覆写变量（{{user_id}} 等）的取值来源：只在此处由已认证的 Key 建立。
 		ctx = service.WithHeaderOverrideRequestScope(ctx, apiKey.User.ID, apiKey.ID, apiKey.GroupID)
@@ -273,7 +278,10 @@ func apiKeyAuthWithSubscription(apiKeyService *service.APIKeyService, subscripti
 				}
 			} else {
 				// 非订阅模式 或 订阅模式但 subscriptionService 未注入：回退到余额检查
-				if apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
+				// Polls read a local receipt. A replay may also arrive when a hold
+				// exhausted the wallet. New jobs still go through eligibility and a locked reservation.
+				videoReceipt := videoGroup && (c.Request.Method == http.MethodGet || c.GetHeader("Idempotency-Key") != "")
+				if !videoReceipt && apiKeyBalanceBelowAuthThreshold(apiKey.User.Balance, cfg) {
 					AbortWithError(c, 403, "INSUFFICIENT_BALANCE", "Insufficient account balance")
 					return
 				}

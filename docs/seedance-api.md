@@ -1,5 +1,7 @@
 # Seedance 原生 API
 
+使用 RunningHub 海外视频分组时，请参考[视频 Key 配置与调用示例](runninghub-video-api.md)。下文的 Ark 上游配置与按 token 结算只适用于原生渠道。
+
 支持火山方舟 Ark 的异步视频任务协议，无需把 `content[]` 转换成 OpenAI `messages` 或 Grok `prompt`。
 
 ## 配置

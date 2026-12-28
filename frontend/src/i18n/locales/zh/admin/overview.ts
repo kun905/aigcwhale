@@ -1148,6 +1148,17 @@ export default {
         bufferRangeError: '安全缓冲应在 0 到 99.99 之间',
         sumTooHigh: '最低毛利率与安全缓冲之和必须小于 100%，否则将排除全部账号'
       },
+      runningHubVideo: {
+        preset: 'RunningHub 海外视频分组',
+        hint: '一键开启媒体权限和白名单，选中 7 个 Seedance 模型。可取消勾选不需要的模型。要保持视频专属，请勿勾选其他模型或通配符。',
+        active: '视频专属 · 已选 {count} 个模型',
+        billing: '用户扣费 = RunningHub 实际美元成本 × 本组「费率倍数」。不使用普通视频秒价或用户专属倍率。',
+        setup: '关联专用 OpenAI API Key 账号，使用 RunningHub 海外密钥，端点仅勾选 Seedance (Ark)。无需模型映射。Base URL 填写',
+        limits: '用户在 OpenAI 分类选本组，使用余额密钥。「额度限制」留空，「速率限制」保持关闭。仅支持未设独立配额的上游账号和未设 OpenAI 平台限额的用户。',
+        mixed: '还选中了其他模型或通配符。请仅保留预设中的 Seedance 模型。',
+        mediaRequired: '请勾选下方「允许当前分组生图」以开启视频所需的媒体权限。',
+        confirm: '将开启媒体权限，把当前白名单替换为 7 个 RunningHub 海外视频模型。保存后其他模型将无法在本组使用。继续吗？'
+      },
       modelAllowlist: {
         title: '模型白名单',
         hint: '开启后，不在白名单中的模型会被拒绝（404 model_not_found），模型列表接口也只展示白名单内的模型。条目支持精确模型 ID 与任意位置的 * 通配（如 gpt-*-codex）。注意：Claude Code 会用 haiku 系小模型做标题/摘要等探测，/messages/count_tokens 同样受白名单控制，请一并勾选所需的小模型。',

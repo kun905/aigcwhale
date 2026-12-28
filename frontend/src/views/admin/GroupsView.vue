@@ -759,6 +759,12 @@
             </div>
             <Toggle v-model="createModelAllowlistState.enabled" />
           </div>
+          <RunningHubVideoPreset
+            v-if="createForm.platform === 'openai' && createForm.subscription_type === 'standard'"
+            :allowlist="createModelAllowlistState"
+            :media-enabled="createForm.allow_image_generation"
+            @apply="applyRunningHubVideoPreset(createForm, createModelAllowlistState, $event)"
+          />
           <div
             v-if="createModelAllowlistState.enabled"
             class="overflow-hidden rounded-lg border border-gray-200 bg-gray-50/50 dark:border-dark-600 dark:bg-dark-800/40"
@@ -811,6 +817,7 @@
               >
                 <input
                   v-model="item.selected"
+                  :aria-label="item.id"
                   type="checkbox"
                   class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                 />
@@ -2355,6 +2362,12 @@
             </div>
             <Toggle v-model="editModelAllowlistState.enabled" />
           </div>
+          <RunningHubVideoPreset
+            v-if="editForm.platform === 'openai' && editForm.subscription_type === 'standard'"
+            :allowlist="editModelAllowlistState"
+            :media-enabled="editForm.allow_image_generation"
+            @apply="applyRunningHubVideoPreset(editForm, editModelAllowlistState, $event)"
+          />
           <div
             v-if="editModelAllowlistState.enabled"
             class="overflow-hidden rounded-lg border border-gray-200 bg-gray-50/50 dark:border-dark-600 dark:bg-dark-800/40"
@@ -2407,6 +2420,7 @@
               >
                 <input
                   v-model="item.selected"
+                  :aria-label="item.id"
                   type="checkbox"
                   class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                 />
@@ -4229,6 +4243,7 @@ import PlatformIcon from "@/components/common/PlatformIcon.vue";
 import { platformLabel } from "@/utils/platformColors";
 import Icon from "@/components/icons/Icon.vue";
 import GroupI18nField from "@/components/admin/group/GroupI18nField.vue";
+import RunningHubVideoPreset from "@/components/admin/group/RunningHubVideoPreset.vue";
 import GroupRateMultipliersModal from "@/components/admin/group/GroupRateMultipliersModal.vue";
 import GroupRPMOverridesModal from "@/components/admin/group/GroupRPMOverridesModal.vue";
 import GroupCapacityBadge from "@/components/common/GroupCapacityBadge.vue";
@@ -4268,6 +4283,7 @@ import {
   addCustomModelAllowlistItem,
   buildModelAllowlistConfig,
   createModelAllowlistState as createInitialModelAllowlistState,
+  hydrateModelAllowlistState,
   invertModelAllowlistSelection,
   moveModelAllowlistItem,
   selectAllModelAllowlistItems,
@@ -5155,6 +5171,17 @@ const resetModelAllowlistState = (
   state.enabled = fresh.enabled;
   state.savedModels = fresh.savedModels;
   state.items = fresh.items;
+};
+
+const applyRunningHubVideoPreset = (
+  form: { allow_image_generation: boolean },
+  state: typeof createModelAllowlistState,
+  models: string[],
+) => {
+  // 保留未勾选的原候选项，避免用户只能关闭弹窗才能找回自定义条目。
+  const candidates = [...state.savedModels, ...state.items.map(item => item.id)];
+  Object.assign(state, hydrateModelAllowlistState({ enabled: true, models }, candidates));
+  form.allow_image_generation = true;
 };
 
 const loadModelAllowlistCandidates = async (

@@ -148,6 +148,8 @@ export default {
     groupChangedSuccess: '分组更换成功',
     failedToChangeGroup: '更换分组失败',
     groupRequired: '请选择分组',
+    videoOnlyHint: '该分组的密钥仅用于提交和查询视频任务，按分组倍率从账户余额扣费。请将额度限制留空，并保持速率限制关闭。',
+    videoLimitConflict: '视频分组不支持密钥单独限额。请清空额度限制并关闭速率限制，或改选其他分组。',
     usage: '用量',
     today: '今日',
     total: '近30天',

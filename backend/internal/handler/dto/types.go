@@ -92,6 +92,7 @@ type APIKey struct {
 }
 
 type Group struct {
+	RHVideoOnly    bool    `json:"rh_video_only,omitempty"`
 	ID             int64   `json:"id"`
 	Name           string  `json:"name"`
 	Description    string  `json:"description"`

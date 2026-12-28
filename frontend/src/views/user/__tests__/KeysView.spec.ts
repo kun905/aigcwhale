@@ -713,6 +713,73 @@ describe('user KeysView column settings', () => {
       getAvailableGroups.mockResolvedValue(availableGroups)
     })
 
+    const videoGroup = {
+      ...availableGroups[1], id: 20, name: 'Video', rh_video_only: true,
+      rate_multiplier: 1.5, peak_rate_enabled: true, peak_rate_multiplier: 3,
+    }
+    const rateToggle = 'button[aria-label="keys.rateLimitSection"]'
+    const quotaInput = 'input[placeholder="keys.quotaAmountPlaceholder"]'
+
+    it('uses only the group rate on video keys in the list and group options', async () => {
+      const standard = { ...availableGroups[1], peak_rate_enabled: true }
+      getAvailableGroups.mockResolvedValue([videoGroup, standard])
+      getUserGroupRates.mockResolvedValue({ 20: 0.75, 2: 0.5 })
+      listKeys.mockResolvedValueOnce({
+        items: [videoGroup, standard].map(group => ({ ...createApiKey(), id: group.id, group_id: group.id, group })),
+        total: 2, page: 1, page_size: 20, pages: 1,
+      })
+      const wrapper = await openCreate()
+      const badges = wrapper.findAllComponents({ name: 'GroupBadge' })
+      expect(badges[0].props()).toMatchObject({ rateMultiplier: 1.5, userRateMultiplier: null, peakRateEnabled: false })
+      expect(badges[1].props()).toMatchObject({ rateMultiplier: 1, userRateMultiplier: 0.5, peakRateEnabled: true })
+      expect(groupSelect(wrapper).props('options')).toMatchObject([
+        { rate: 1.5, userRate: null, peakRateEnabled: false },
+        { rate: 1, userRate: 0.5, peakRateEnabled: true },
+      ])
+      wrapper.unmount()
+    })
+
+    it('shows the video-only hint and creates a balance key with no spending limits', async () => {
+      getAvailableGroups.mockResolvedValue([videoGroup])
+      const wrapper = await openCreate()
+      await wrapper.get('[data-tour="key-form-name"]').setValue('Video')
+      await groupSelect(wrapper).vm.$emit('update:modelValue', videoGroup.id)
+      expect(wrapper.text()).toContain('keys.videoOnlyHint')
+      expect(wrapper.get(quotaInput).attributes('disabled')).toBeDefined()
+      expect(wrapper.get(rateToggle).attributes('disabled')).toBeDefined()
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(keysAPI.create).toHaveBeenCalledWith('Video', videoGroup.id, undefined, [], [], 0, undefined,
+        { rate_limit_5h: 0, rate_limit_1d: 0, rate_limit_7d: 0 })
+      wrapper.unmount()
+    })
+
+    it('does not silently discard existing quota and rate limits when switching to a video group', async () => {
+      getAvailableGroups.mockResolvedValue([availableGroups[1], videoGroup])
+      const wrapper = await openCreate()
+      await groupSelect(wrapper).vm.$emit('update:modelValue', 2)
+      await wrapper.get(quotaInput).setValue('5')
+      await wrapper.get(rateToggle).trigger('click')
+      const rate = wrapper.get('input[placeholder="0"]')
+      await rate.setValue('3')
+      await groupSelect(wrapper).vm.$emit('update:modelValue', videoGroup.id)
+      expect(wrapper.get('[role="alert"]').text()).toBe('keys.videoLimitConflict')
+      expect(wrapper.get('[data-tour="key-form-submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get('#key-form').trigger('submit')
+      expect(keysAPI.create).not.toHaveBeenCalled()
+      expect(showError).toHaveBeenCalledWith('keys.videoLimitConflict')
+      await groupSelect(wrapper).vm.$emit('update:modelValue', 2)
+      expect(wrapper.text()).not.toContain('keys.videoOnlyHint')
+      expect(wrapper.get<HTMLInputElement>(quotaInput).element.value).toBe('5')
+      expect((rate.element as HTMLInputElement).value).toBe('3')
+      await groupSelect(wrapper).vm.$emit('update:modelValue', videoGroup.id)
+      await wrapper.get(quotaInput).setValue('')
+      expect(wrapper.get('[data-tour="key-form-submit"]').attributes('disabled')).toBeDefined()
+      await wrapper.get(rateToggle).trigger('click')
+      expect(wrapper.get('[data-tour="key-form-submit"]').attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    })
+
     it('classifies all configured platforms and retains the complete table filter', async () => {
       const wrapper = await openCreate()
       expect(wrapper.findAll('input[name="key-provider"]')).toHaveLength(4)

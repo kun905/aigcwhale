@@ -209,6 +209,9 @@ func newGrokMediaSlotHandler(t *testing.T, oauth, mismatch bool, platforms ...st
 		if len(platforms) > 0 {
 			accounts[i].Platform = platforms[0]
 			accounts[i].Credentials["base_url"] = "https://ark.cn-beijing.volces.com/api/v3"
+			if len(platforms) > 1 {
+				accounts[i].Credentials["base_url"] = platforms[1]
+			}
 			accounts[i].Credentials["openai_capabilities"] = []string{"seedance"}
 		}
 		if oauth {

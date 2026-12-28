@@ -171,8 +171,8 @@
                   :platform="row.group.platform"
                   :subscription-type="row.group.subscription_type"
                   :rate-multiplier="row.group.rate_multiplier"
-                  :user-rate-multiplier="userGroupRates[row.group.id]"
-                  :peak-rate-enabled="row.group.peak_rate_enabled"
+                  :user-rate-multiplier="row.group.rh_video_only ? null : userGroupRates[row.group.id]"
+                  :peak-rate-enabled="!row.group.rh_video_only && row.group.peak_rate_enabled"
                   :peak-start="row.group.peak_start"
                   :peak-end="row.group.peak_end"
                   :peak-rate-multiplier="row.group.peak_rate_multiplier"
@@ -597,6 +597,9 @@
               />
             </template>
           </Select>
+          <p v-if="formVideoOnly" role="status" class="mt-2 text-sm text-blue-700 dark:text-blue-300">
+            {{ t('keys.videoOnlyHint') }}
+          </p>
         </div>
 
         <!-- Custom Key Section (only for create) -->
@@ -717,6 +720,7 @@
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
                 <input
                   v-model.number="formData.quota"
+                  :disabled="formVideoOnly && !formData.quota"
                   type="number"
                   step="0.01"
                   min="0"
@@ -724,7 +728,7 @@
                   :placeholder="t('keys.quotaAmountPlaceholder')"
                 />
               </div>
-              <p class="input-hint">{{ t('keys.quotaAmountHint') }}</p>
+              <p v-if="!formVideoOnly" class="input-hint">{{ t('keys.quotaAmountHint') }}</p>
             </div>
 
             <!-- Quota used display (only in edit mode) -->
@@ -759,6 +763,8 @@
             <label class="input-label mb-0">{{ t('keys.rateLimitSection') }}</label>
             <button
               type="button"
+              :aria-label="t('keys.rateLimitSection')"
+              :disabled="formVideoOnly && !formData.enable_rate_limit"
               @click="formData.enable_rate_limit = !formData.enable_rate_limit"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -775,7 +781,7 @@
           </div>
 
           <div v-if="formData.enable_rate_limit" class="space-y-4 pt-2">
-            <p class="input-hint -mt-2">{{ t('keys.rateLimitHint') }}</p>
+            <p v-if="!formVideoOnly" class="input-hint -mt-2">{{ t('keys.rateLimitHint') }}</p>
             <!-- 5-Hour Limit -->
             <div>
               <label class="input-label">{{ t('keys.rateLimit5h') }}</label>
@@ -783,6 +789,7 @@
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
                 <input
                   v-model.number="formData.rate_limit_5h"
+                  :disabled="formVideoOnly"
                   type="number"
                   step="0.01"
                   min="0"
@@ -829,6 +836,7 @@
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
                 <input
                   v-model.number="formData.rate_limit_1d"
+                  :disabled="formVideoOnly"
                   type="number"
                   step="0.01"
                   min="0"
@@ -875,6 +883,7 @@
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">$</span>
                 <input
                   v-model.number="formData.rate_limit_7d"
+                  :disabled="formVideoOnly"
                   type="number"
                   step="0.01"
                   min="0"
@@ -1001,14 +1010,17 @@
         </div>
       </form>
       <template #footer>
-        <div class="flex justify-end gap-3">
+        <p v-if="videoLimitConflict" role="alert" class="min-w-0 text-xs text-red-600 dark:text-red-400">
+          {{ t('keys.videoLimitConflict') }}
+        </p>
+        <div class="flex shrink-0 justify-end gap-3">
           <button @click="closeModals" type="button" class="btn btn-secondary">
             {{ t('common.cancel') }}
           </button>
           <button
             form="key-form"
             type="submit"
-            :disabled="submitting"
+            :disabled="submitting || videoLimitConflict"
             class="btn btn-primary"
             data-tour="key-form-submit"
           >
@@ -1549,8 +1561,8 @@ const groupOptions = computed(() =>
     label: group.name,
     description: group.description,
     rate: group.rate_multiplier,
-    userRate: userGroupRates.value[group.id] ?? null,
-    peakRateEnabled: group.peak_rate_enabled,
+    userRate: group.rh_video_only ? null : userGroupRates.value[group.id] ?? null,
+    peakRateEnabled: !group.rh_video_only && group.peak_rate_enabled,
     peakStart: group.peak_start,
     peakEnd: group.peak_end,
     peakRateMultiplier: group.peak_rate_multiplier,
@@ -1570,6 +1582,19 @@ const formGroupOptions = computed(() => showEditModal.value
   ? groupOptions.value
   : groupOptions.value.filter((group) => getKeyGroupProvider(group.platform) === createProvider.value)
 )
+
+const formVideoOnly = computed(() => {
+  const id = formData.value.group_id
+  const group = groups.value.find(group => group.id === id) ??
+    (selectedKey.value?.group?.id === id ? selectedKey.value.group : undefined)
+  return group?.rh_video_only === true
+})
+
+// 分组切换时保留已填的限额，必须由用户自行移除或改选普通分组。
+const videoLimitConflict = computed(() => {
+  const form = formData.value
+  return formVideoOnly.value && ((form.quota ?? 0) > 0 || form.enable_rate_limit)
+})
 
 const selectCreateProvider = (provider: KeyGroupProvider) => {
   if (createProvider.value === provider) return
@@ -1812,6 +1837,11 @@ const changeGroup = async (key: ApiKey, newGroupId: number | null) => {
   groupSelectorKeyId.value = null
   dropdownPosition.value = null
   if (key.launcher_image || key.group_id === newGroupId) return
+  if (groups.value.find(group => group.id === newGroupId)?.rh_video_only &&
+      (key.quota > 0 || key.rate_limit_5h > 0 || key.rate_limit_1d > 0 || key.rate_limit_7d > 0)) {
+    appStore.showError(t('keys.videoLimitConflict'))
+    return
+  }
 
   try {
     await keysAPI.update(key.id, { group_id: newGroupId })
@@ -1843,6 +1873,10 @@ const handleSubmit = async () => {
   // Validate group_id is required
   if (formData.value.group_id === null) {
     appStore.showError(t('keys.groupRequired'))
+    return
+  }
+  if (videoLimitConflict.value) {
+    appStore.showError(t('keys.videoLimitConflict'))
     return
   }
 
