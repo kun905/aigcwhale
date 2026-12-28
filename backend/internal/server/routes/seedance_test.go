@@ -32,3 +32,20 @@ func TestSeedanceRejectsOtherPlatforms(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, w.Code)
 	}
 }
+
+func TestLauncherVideoIngressBeforeMiddleware(t *testing.T) {
+	router := newGatewayRoutesTestRouter()
+	for _, name := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
+		r := httptest.NewRequest(http.MethodPost, service.LauncherVideoTasks, nil)
+		credential := "awv1_test"
+		if name == "Authorization" {
+			credential = "beARer   " + credential
+		}
+		r.Header.Set(name, credential)
+		r.ContentLength = 32769
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	}
+}

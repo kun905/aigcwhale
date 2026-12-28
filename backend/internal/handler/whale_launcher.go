@@ -33,6 +33,8 @@ func launcherReply(c *gin.Context, data any, err error) {
 		}
 	case errors.Is(err, service.ErrLauncherGroup), errors.Is(err, service.ErrGroupNotAllowed):
 		response.Forbidden(c, "该分组当前不可用，请刷新后重试。")
+	case errors.Is(err, service.ErrLauncherVideoInput):
+		response.BadRequest(c, "请检查视频模型、提示词、时长、画面比例和分辨率。")
 	case errors.Is(err, service.ErrLauncherImageUnavailable):
 		response.Error(c, http.StatusServiceUnavailable, "生图服务暂不可用，对话功能不受影响。")
 	case errors.Is(err, service.ErrAPIKeyCreateLimited), errors.Is(err, service.ErrAPIKeyCountExceeded):
@@ -196,4 +198,32 @@ func (h *APIKeyHandler) LauncherRevoke(c *gin.Context) {
 	}
 	err = h.apiKeyService.RevokeLauncher(c.Request.Context(), sub.UserID, id)
 	launcherReply(c, gin.H{"revoked": true}, err)
+}
+
+func (h *APIKeyHandler) LauncherVideo(c *gin.Context) {
+	enabled, ok := launcherImageSwitch(c)
+	if !ok {
+		response.BadRequest(c, "请明确选择开启或关闭视频。")
+		return
+	}
+	err := h.apiKeyService.SetLauncherVideoEnabled(c.Request.Context(), launcherBearer(c), enabled)
+	launcherReply(c, gin.H{"enabled": enabled}, err)
+}
+
+func (h *APIKeyHandler) LauncherVideoQuote(c *gin.Context) {
+	if c.ContentType() != "application/json" || len(c.Request.Header.Values("Idempotency-Key")) != 1 {
+		launcherReply(c, nil, service.ErrLauncherVideoInput)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+	if err != nil {
+		launcherReply(c, nil, service.ErrLauncherVideoInput)
+		return
+	}
+	quote, err := h.apiKeyService.LauncherVideoEstimate(c.Request.Context(), launcherBearer(c), c.GetHeader("Idempotency-Key"), body)
+	launcherReply(c, quote, err)
+}
+func (h *APIKeyHandler) LauncherVideoToken(c *gin.Context) {
+	token, err := h.apiKeyService.LauncherVideoReadAccess(c.Request.Context(), launcherBearer(c))
+	launcherReply(c, gin.H{"token": token}, err)
 }

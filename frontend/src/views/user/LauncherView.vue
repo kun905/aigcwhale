@@ -20,14 +20,14 @@
             <span class="break-all">{{ auth.user?.email }}</span>
           </div>
           <p v-if="desktop" class="connect-copy">
-            仅在本人发起且配对码一致时确认。30 天内本机可查看账号、余额与今日消费，按所选分组使用额度。另行开启生图后才会创建独立图片密钥，与对话共用账户余额。请求经 AI Whale 和上游处理，请勿提交敏感信息。可在网站设置限额。撤销设备会同时停用两把密钥，已开始的请求仍可能结算。
+            请核对配对码。30 天内本机可查看账号、余额和今日消费。另行开启生图或视频才会分别创建专用密钥，与对话共用账户余额。视频先冻结，按实际用量结算，不支持单独限额。请求经 AI Whale 和上游处理，请勿提交敏感信息。撤销设备会停用全部设备密钥，已开始的请求仍可能结算。
           </p>
           <p v-else>仅在你刚刚发起登录且两处配对码一致时授权。请勿通过他人发来的链接授权。</p>
           <ul v-if="!desktop" class="list-disc space-y-2 pl-5 text-sm leading-relaxed opacity-80">
             <li>授权有效期为 30 天。启动器可查看账号摘要、余额和今日消费。登录后在启动器内选择本机 GPT 分组，其他设备不受影响。</li>
-            <li>另行开启生图后才会在本账号创建独立图片密钥。生图按图片分组计费，与对话共用账户余额。</li>
+            <li>另行开启生图后才会在本账号创建独立图片密钥。另行开启视频后才会创建独立视频密钥。两项按各自分组计费，与对话共用账户余额。视频会先冻结预估金额，按实际用量结算。</li>
             <li>模型请求中的提示词、代码或附件会发送至本站和所选分组的上游，按实际使用计费。请勿发送敏感内容。</li>
-            <li>可在「API 密钥」中分别设置限额。在「授权设备」中撤销设备会同时停用两把密钥，已开始的请求仍可能结算。</li>
+            <li>可在「API 密钥」中设置对话和图片限额。视频暂不支持单独限额。在「授权设备」中撤销设备会停用全部设备密钥，已开始的请求仍可能结算。</li>
           </ul>
           <div class="flex flex-wrap gap-3">
             <button class="btn btn-primary" :disabled="busy" @click="approve">
@@ -55,6 +55,8 @@
               <template v-if="!busy && !notice">
                 <span v-if="device.image_enabled === true"> · 生图已开启</span>
                 <span v-else-if="device.image_enabled === false"> · 生图未开启</span>
+                <span v-if="device.video_enabled === true"> · 视频已开启</span>
+                <span v-else-if="device.video_enabled === false"> · 视频未开启</span>
               </template>
             </p>
             <p class="text-xs opacity-65">有效期至 {{ date(device.expires_at) }}</p>
@@ -82,6 +84,7 @@ type Device = {
   group: string
   connected: boolean
   image_enabled?: boolean
+  video_enabled?: boolean
   expires_at: string
   last_used_at?: string
 }
@@ -140,7 +143,7 @@ async function approve() {
   }
 }
 async function revoke(device: Device) {
-  if (busy.value || !window.confirm('撤销「' + device.name + '」的授权？该设备的对话密钥和已创建的图片密钥将同时停用，已开始的请求仍可能结算。')) return
+  if (busy.value || !window.confirm('撤销「' + device.name + '」的授权？这台电脑的对话、图片和视频密钥将同时停用，未下载的视频可能无法取回，已开始的请求仍可能结算。')) return
   const current = generation
   busy.value = true
   notice.value = ''

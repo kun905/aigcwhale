@@ -17,6 +17,8 @@ var (
 // RHVideoTask contains the billing snapshot and routing identity. Never persist
 // the client's input media, prompt or upstream credentials here.
 type RHVideoTask struct {
+	// Checked in the reservation transaction only. Not sourced from a public request.
+	LauncherDeviceID, LauncherEpoch            int64 `json:"-"`
 	ID, IdempotencyKey, RequestHash            string
 	UserID, APIKeyID, GroupID, AccountID       int64
 	Model, UpstreamModel, Resolution           string

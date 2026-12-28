@@ -40,6 +40,9 @@ func RegisterAuthRoutes(
 		launcher.POST("/token", limit("token", 120), h.APIKey.LauncherToken)
 		launcher.POST("/image", limit("image", 20), h.APIKey.LauncherImage)
 		launcher.POST("/image-token", limit("image-token", 120), h.APIKey.LauncherImageToken)
+		launcher.POST("/video", limit("video", 20), h.APIKey.LauncherVideo)
+		launcher.POST("/video-quote", limit("video-quote", 60), h.APIKey.LauncherVideoQuote)
+		launcher.POST("/video-token", limit("video-token", 120), h.APIKey.LauncherVideoToken)
 		launcher.POST("/logout", limit("logout", 20), h.APIKey.LauncherLogout)
 	}
 

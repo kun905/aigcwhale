@@ -755,6 +755,7 @@ export interface ApiKey {
   user_id: number
   key: string
   launcher_image?: boolean
+  launcher_video?: boolean
   name: string
   group_id: number | null
   status: 'active' | 'inactive' | 'quota_exhausted' | 'expired'

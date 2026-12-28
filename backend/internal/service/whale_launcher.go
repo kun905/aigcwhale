@@ -37,6 +37,8 @@ var (
 )
 
 type LauncherGrant struct {
+	VideoBound             bool
+	VideoEnabled           bool
 	ImageEnabled           bool
 	ID                     string
 	UserID, KeyID, Version int64
@@ -45,6 +47,7 @@ type LauncherGrant struct {
 }
 
 type LauncherDevice struct {
+	VideoEnabled *bool      `json:"video_enabled,omitempty"`
 	ImageEnabled bool       `json:"image_enabled"`
 	KeyID        int64      `json:"id"`
 	Name         string     `json:"name"`
@@ -73,6 +76,7 @@ type LauncherGroup struct {
 }
 
 type LauncherStatus struct {
+	Video     *LauncherVideoStatus `json:"video,omitempty"`
 	Image     *LauncherImageStatus `json:"image,omitempty"`
 	Name      string               `json:"name"`
 	Email     string               `json:"email"`
@@ -322,6 +326,7 @@ func (s *APIKeyService) LauncherStatus(ctx context.Context, session string) (*La
 	}
 	return &LauncherStatus{Name: u.Username, Email: email, Balance: u.Balance, Today: cost, GroupID: groupID, KeyID: key.ID, ExpiresAt: grant.ExpiresAt, Groups: groups,
 		Image:   s.launcherImageStatus(ctx, grant, u),
+		Video:   s.launcherVideoStatus(ctx, grant, u),
 		Enabled: key.IsActive() && !key.IsExpired() && !key.IsQuotaExhausted() && launcherHasGroup(groups, groupID)}, nil
 }
 func (s *APIKeyService) SwitchLauncherGroup(ctx context.Context, session string, gid int64) error {
@@ -345,7 +350,19 @@ func (s *APIKeyService) LauncherDevices(ctx context.Context, uid int64) ([]Launc
 	if err != nil {
 		return nil, err
 	}
-	return repo.LauncherDevices(ctx, uid)
+	devices, err := repo.LauncherDevices(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	// During the pilot, do not advertise an unavailable toggle to other
+	// devices. Keep an enabled binding visible so it can still be revoked.
+	for i := range devices {
+		d := &devices[i]
+		if d.VideoEnabled != nil && !*d.VideoEnabled && !s.videoDeviceAllowed(d.KeyID) {
+			d.VideoEnabled = nil
+		}
+	}
+	return devices, nil
 }
 func (s *APIKeyService) RevokeLauncher(ctx context.Context, uid, keyID int64) error {
 	repo, err := s.launcherRepo()
@@ -404,6 +421,9 @@ func (s *APIKeyService) LauncherAccess(ctx context.Context, session string) (str
 // Resolve at each new HTTP request. Direct use of the device's accounting
 // marker is denied in GetByKey, including other protocols and API surfaces.
 func (s *APIKeyService) GatewayCredential(ctx context.Context, value, method, path string) (*APIKey, error) {
+	if token, ok := strings.CutPrefix(value, launcherVideoPrefix); ok {
+		return s.launcherVideoCredential(ctx, token, method, path)
+	}
 	if token, ok := strings.CutPrefix(value, launcherImageAccessPrefix); ok {
 		return s.launcherImageCredential(ctx, token, method, path)
 	}

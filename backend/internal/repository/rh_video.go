@@ -77,6 +77,21 @@ func (s *rhVideoStore) Reserve(ctx context.Context, t *service.RHVideoTask, user
 		return nil, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Serialize admission with opt-out and device revocation. Once admitted
+	// the existing task worker must still finish, even after revocation.
+	if t.LauncherDeviceID != 0 {
+		var ok bool
+		if err := tx.QueryRowContext(ctx, `SELECT TRUE FROM whale_launcher_devices d
+            JOIN api_keys p ON p.id=d.api_key_id AND p.user_id=d.user_id
+            WHERE d.user_id=$1 AND d.api_key_id=$2 AND d.video_api_key_id=$3
+            AND d.video_enabled AND d.video_epoch=$4 AND d.revoked_at IS NULL
+            AND d.session_hash IS NOT NULL AND d.expires_at>NOW()
+            AND p.deleted_at IS NULL AND p.status IN ('active','quota_exhausted')
+            AND (p.expires_at IS NULL OR p.expires_at>NOW()) FOR SHARE OF d,p`,
+			t.UserID, t.LauncherDeviceID, t.APIKeyID, t.LauncherEpoch).Scan(&ok); err != nil {
+			return nil, false, rhEligibilityError(err)
+		}
+	}
 	var userMax, accountMax int
 	err = tx.QueryRowContext(ctx, `SELECT concurrency FROM users
         WHERE id=$1 AND deleted_at IS NULL AND status='active' FOR NO KEY UPDATE`, t.UserID).Scan(&userMax)

@@ -12,10 +12,10 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => `${key} ${JSON.stringify(params ?? {})}` })
 }))
 
-const mountModal = (includeLauncherImage = false) => mount(BulkEditKeysModal, {
+const mountModal = (includeLauncherImage = false, launcherVideo = false) => mount(BulkEditKeysModal, {
   props: {
     show: true,
-    selectedKeys: [{ id: 1, name: 'First' }, { id: 2, name: 'Second', launcher_image: includeLauncherImage }],
+    selectedKeys: [{ id: 1, name: 'First' }, { id: 2, name: 'Second', launcher_image: includeLauncherImage, launcher_video: launcherVideo }],
     groups: [{ id: 7, name: 'Available group' }] as Group[]
   },
   global: {
@@ -42,6 +42,15 @@ describe('BulkEditKeysModal', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     bulkUpdate.mockResolvedValue({ succeededIds: [1, 2], failures: [] })
+  })
+
+  it('protects the dedicated launcher video group and its spending policy', () => {
+    const wrapper = mountModal(false, true)
+    expect(wrapper.text()).toContain('启动器视频密钥')
+    expect(wrapper.find('[data-test="enable-group"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="enable-quota"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="enable-status"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('blocks group edits for a mixed selection but leaves quota edits available', async () => {

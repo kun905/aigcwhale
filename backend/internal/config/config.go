@@ -109,6 +109,7 @@ type Config struct {
 	Idempotency             IdempotencyConfig             `mapstructure:"idempotency"`
 	BatchImage              BatchImageConfig              `mapstructure:"batch_image"`
 	ImageStorage            ImageStorageConfig            `mapstructure:"image_storage"`
+	LauncherVideo           LauncherVideoConfig           `mapstructure:"launcher_video"`
 	LauncherImage           LauncherImageConfig           `mapstructure:"launcher_image"`
 	Plugins                 PluginConfig                  `mapstructure:"plugins"`
 
@@ -333,8 +334,17 @@ type LauncherImageConfig struct {
 // Only the exact environment value "all-paired" can open enrollment to
 // every paired device. Never infer it from an empty list or YAML coercion.
 func loadLauncherImageScope() (map[int64]struct{}, bool) {
-	const key = "launcher_image.device_ids"
-	raw, configured := os.LookupEnv("LAUNCHER_IMAGE_DEVICE_IDS")
+	return loadLauncherDeviceScope("launcher_image.device_ids", "LAUNCHER_IMAGE_DEVICE_IDS")
+}
+
+type LauncherVideoConfig struct {
+	AllDevices bool               `mapstructure:"-" json:"-"`
+	DeviceIDs  map[int64]struct{} `mapstructure:"-" json:"-"`
+	GroupID    int64              `mapstructure:"group_id"`
+}
+
+func loadLauncherDeviceScope(key, env string) (map[int64]struct{}, bool) {
+	raw, configured := os.LookupEnv(env)
 	if configured && raw == "all-paired" {
 		return nil, true
 	}
@@ -350,7 +360,7 @@ func loadLauncherImageScope() (map[int64]struct{}, bool) {
 		id, err := strconv.ParseInt(token, 10, 64)
 		_, duplicate := ids[id]
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != token || duplicate {
-			slog.Warn("invalid launcher_image.device_ids, disabling launcher images for every device")
+			slog.Warn("invalid launcher device list, enrollment disabled", "setting", key)
 			return map[int64]struct{}{}, false
 		}
 		ids[id] = struct{}{}
@@ -2028,6 +2038,7 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		return nil, fmt.Errorf("unmarshal config error: %w", err)
 	}
 	cfg.LauncherImage.DeviceIDs, cfg.LauncherImage.AllDevices = loadLauncherImageScope()
+	cfg.LauncherVideo.DeviceIDs, cfg.LauncherVideo.AllDevices = loadLauncherDeviceScope("launcher_video.device_ids", "LAUNCHER_VIDEO_DEVICE_IDS")
 	if trustedProxiesEnvConfigured {
 		cfg.Server.TrustedProxies = normalizeStringSlice(strings.Split(trustedProxiesEnv, ","))
 	}
@@ -2467,6 +2478,7 @@ func setDefaults() {
 
 	// Image storage (async image task result offload to S3-compatible object storage)
 	viper.SetDefault("image_storage.enabled", false)
+	viper.SetDefault("launcher_video.group_id", 0)
 	viper.SetDefault("launcher_image.group_id", 0)
 	viper.SetDefault("launcher_image.models", "")
 	viper.SetDefault("image_storage.region", "auto")

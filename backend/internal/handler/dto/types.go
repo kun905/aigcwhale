@@ -54,6 +54,7 @@ type AdminUser struct {
 }
 
 type APIKey struct {
+	LauncherVideo bool       `json:"launcher_video,omitempty"`
 	LauncherImage bool       `json:"launcher_image,omitempty"`
 	ID            int64      `json:"id"`
 	UserID        int64      `json:"user_id"`

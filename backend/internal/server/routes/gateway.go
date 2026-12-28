@@ -43,6 +43,19 @@ func RegisterGatewayRoutes(
 		"/backend-api/codex/alpha/search": true,
 	}
 	groupBodyLimit := func(c *gin.Context) {
+		if c.FullPath() == service.LauncherVideoTasks && service.IsLauncherVideoRequest(c.Request.Header) {
+			maxBytes := int64(32768)
+			if cfg.Gateway.MaxBodySize > 0 {
+				maxBytes = min(maxBytes, cfg.Gateway.MaxBodySize)
+			}
+			if c.Request.ContentLength > maxBytes {
+				c.Header("Cache-Control", "no-store")
+				c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": gin.H{"type": "invalid_request_error", "message": "video request too large"}})
+				return
+			}
+			middleware.RequestBodyLimit(maxBytes, bodyMemoryBudget)(c)
+			return
+		}
 		if service.IsLauncherImagePath(c.FullPath()) {
 			limit := handler.LauncherImageBodyLimit(c.FullPath())
 			if cfg.Gateway.MaxBodySize > 0 {
@@ -400,7 +413,7 @@ func RegisterGatewayRoutes(
 		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
 	}
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
-		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
+		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", groupBodyLimit, h.OpenAIGateway.SeedanceTasks)
 		rootRoute(http.MethodGet, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
 		rootRoute(http.MethodDelete, prefix+"/contents/generations/tasks/:task_id", bodyLimit, h.OpenAIGateway.SeedanceTasks)
 	}

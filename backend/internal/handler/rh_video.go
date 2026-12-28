@@ -30,6 +30,10 @@ func (h *OpenAIGatewayHandler) rhVideoPreflight(c *gin.Context, k *service.APIKe
 		h.errorResponse(c, 400, "invalid_request_error", "Supply one Idempotency-Key of at most 128 bytes")
 		return true
 	}
+	if !k.CheckVideoQuote(idem, body) {
+		h.errorResponse(c, 403, "permission_error", "Video request or pricing changed. Confirm a new quote.")
+		return true
+	}
 	t, err := h.gatewayService.RHVideo.Replay(c.Request.Context(), k, idem, body)
 	if err != nil || t != nil {
 		h.writeRHVideo(c, t, err)

@@ -761,7 +761,7 @@ func (s *APIKeyService) GetByID(ctx context.Context, id int64) (*APIKey, error) 
 
 // GetByKey 根据Key字符串获取API Key（用于认证）
 func (s *APIKeyService) GetByKey(ctx context.Context, key string) (*APIKey, error) {
-	if strings.HasPrefix(key, launcherBillingPrefix) || strings.HasPrefix(key, launcherSessionPrefix) || strings.HasPrefix(key, launcherImageAccessPrefix) {
+	if strings.HasPrefix(key, launcherBillingPrefix) || strings.HasPrefix(key, launcherSessionPrefix) || strings.HasPrefix(key, launcherImageAccessPrefix) || strings.HasPrefix(key, launcherVideoPrefix) {
 		return nil, ErrAPIKeyNotFound
 	}
 	// 非 UTF-8 的 key 不可能存在（生成和自定义的 key 都是 ASCII），且 Postgres 会以
@@ -878,7 +878,7 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 			return nil, ErrGroupNotAllowed
 		}
 
-		if apiKey.IsLauncherImageKey() || (strings.HasPrefix(apiKey.Key, launcherBillingPrefix) && !launcherGroupAllowed(group)) {
+		if apiKey.IsLauncherImageKey() || apiKey.IsLauncherVideoKey() || (strings.HasPrefix(apiKey.Key, launcherBillingPrefix) && !launcherGroupAllowed(group)) {
 			return nil, ErrGroupNotAllowed
 		}
 		targetGroup = group

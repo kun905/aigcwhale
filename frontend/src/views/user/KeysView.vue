@@ -160,10 +160,10 @@
             <div class="group/dropdown relative">
               <button
                 :ref="(el) => setGroupButtonRef(row.id, el)"
-                :disabled="row.launcher_image"
+                :disabled="row.launcher_image || row.launcher_video"
                 @click="openGroupSelector(row)"
                 class="-mx-2 -my-1 flex items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 enabled:cursor-pointer enabled:hover:bg-gray-100 disabled:cursor-default dark:enabled:hover:bg-dark-700"
-                :title="row.launcher_image ? '启动器图片分组由服务端指定' : t('keys.clickToChangeGroup')"
+                :title="row.launcher_video ? '启动器视频分组由服务端指定' : row.launcher_image ? '启动器图片分组由服务端指定' : t('keys.clickToChangeGroup')"
               >
                 <GroupBadge
                   v-if="row.group"
@@ -180,9 +180,9 @@
                 <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
                   t('keys.noGroup')
                 }}</span>
-                <span class="text-xs text-gray-500 dark:text-gray-400">{{ row.launcher_image ? '生图专用' : t('keys.selectGroup') }}</span>
+                <span class="text-xs text-gray-500 dark:text-gray-400">{{ row.launcher_video ? '视频专用' : row.launcher_image ? '生图专用' : t('keys.selectGroup') }}</span>
                 <svg
-                  v-if="!row.launcher_image"
+                  v-if="!row.launcher_image && !row.launcher_video"
                   class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
                   fill="none"
                   stroke="currentColor"
@@ -549,7 +549,10 @@
           </p>
         </fieldset>
 
-        <p v-if="showEditModal && selectedKey?.launcher_image" class="text-sm text-gray-500 dark:text-gray-400">
+        <p v-if="showEditModal && selectedKey?.launcher_video" class="text-sm text-gray-500 dark:text-gray-400">
+          启动器视频分组由服务端指定。视频按实际用量结算，暂不支持单独设置消费限额。
+        </p>
+        <p v-else-if="showEditModal && selectedKey?.launcher_image" class="text-sm text-gray-500 dark:text-gray-400">
           启动器图片分组由服务端指定，可在下方修改限额。
         </p>
         <div v-else>
@@ -1584,6 +1587,7 @@ const formGroupOptions = computed(() => showEditModal.value
 )
 
 const formVideoOnly = computed(() => {
+  if (showEditModal.value && selectedKey.value?.launcher_video) return true
   const id = formData.value.group_id
   const group = groups.value.find(group => group.id === id) ??
     (selectedKey.value?.group?.id === id ? selectedKey.value.group : undefined)
@@ -1836,7 +1840,7 @@ const openGroupSelector = (key: ApiKey) => {
 const changeGroup = async (key: ApiKey, newGroupId: number | null) => {
   groupSelectorKeyId.value = null
   dropdownPosition.value = null
-  if (key.launcher_image || key.group_id === newGroupId) return
+  if (key.launcher_image || key.launcher_video || key.group_id === newGroupId) return
   if (groups.value.find(group => group.id === newGroupId)?.rh_video_only &&
       (key.quota > 0 || key.rate_limit_5h > 0 || key.rate_limit_1d > 0 || key.rate_limit_7d > 0)) {
     appStore.showError(t('keys.videoLimitConflict'))
@@ -1940,7 +1944,7 @@ const handleSubmit = async () => {
         rate_limit_1d: rateLimitData.rate_limit_1d,
         rate_limit_7d: rateLimitData.rate_limit_7d,
       }
-      if (!selectedKey.value.launcher_image) updates.group_id = formData.value.group_id
+      if (!selectedKey.value.launcher_image && !selectedKey.value.launcher_video) updates.group_id = formData.value.group_id
       if (shouldSubmitEditStatus(selectedKey.value, formData.value.status)) {
         updates.status = formData.value.status
       }

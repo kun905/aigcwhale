@@ -72,6 +72,12 @@ func (r *RHVideoRuntime) Get(ctx context.Context, k *APIKey, id string) (*RHVide
 	if r == nil || k == nil || k.GroupID == nil || !strings.HasPrefix(id, "rhv_") {
 		return nil, ErrRHVideoNotFound
 	}
+	if request, ok := strings.CutPrefix(id, LauncherVideoLookupPrefix); ok {
+		if k.launcherVideo == nil || !k.launcherVideo.readOnly || !videoRequestID.MatchString(request) {
+			return nil, ErrRHVideoNotFound
+		}
+		return r.store.GetByIdempotencyKey(ctx, rhHash([]byte(request)), k.UserID, k.ID, *k.GroupID)
+	}
 	return r.store.Get(ctx, id, k.UserID, k.ID, *k.GroupID)
 }
 
@@ -130,6 +136,9 @@ func (r *RHVideoRuntime) Create(ctx context.Context, k *APIKey, a *Account, mode
 	if k == nil || k.User == nil || k.GroupID == nil || !IsRHVideoGroup(k.Group) || !slices.Contains(k.Group.ModelAllowlist.Models, model) || !k.Group.AllowImageGeneration || k.Group.IsSubscriptionType() || k.Group.RateMultiplier <= 0 {
 		return nil, ErrRHVideoUnsupported
 	}
+	if !k.CheckVideoQuote(idem, body) {
+		return nil, ErrRHVideoUnsupported
+	}
 	in, err := ParseRHVideo(body, rhVideoModels[model])
 	if err != nil {
 		return nil, &GrokMediaInputValidationError{Reason: err.Error()}
@@ -146,6 +155,10 @@ func (r *RHVideoRuntime) Create(ctx context.Context, k *APIKey, a *Account, mode
 		UserID: k.UserID, APIKeyID: k.ID, GroupID: *k.GroupID, AccountID: a.ID, DurationSeconds: in.Seconds,
 		Resolution: in.Resolution, RateMultiplier: k.Group.RateMultiplier,
 		BalancePerUSD: RHVideoBalancePerUSD, HoldBalance: rhVideoHold(in, k.Group.RateMultiplier)}
+	if k.launcherVideo != nil {
+		t.LauncherDeviceID = k.launcherVideo.device
+		t.LauncherEpoch = k.launcherVideo.epoch
+	}
 	if idem != "" {
 		t.IdempotencyKey = rhHash([]byte(idem))
 	}

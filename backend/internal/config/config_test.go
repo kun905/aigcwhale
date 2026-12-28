@@ -124,6 +124,34 @@ func TestLoadDefaultMinOutputTokens(t *testing.T) {
 	require.Equal(t, 128, cfg.Gateway.MinOutputTokens)
 }
 
+func TestLauncherVideoConfigFromEnv(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("LAUNCHER_IMAGE_DEVICE_IDS", "all-paired")
+	t.Setenv("LAUNCHER_VIDEO_DEVICE_IDS", "")
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, cfg.LauncherImage.AllDevices)
+	require.False(t, cfg.LauncherVideo.AllDevices)
+	require.Empty(t, cfg.LauncherVideo.DeviceIDs)
+	require.Zero(t, cfg.LauncherVideo.GroupID)
+	t.Setenv("LAUNCHER_VIDEO_GROUP_ID", "33")
+	for _, test := range []struct {
+		scope string
+		size  int
+		all   bool
+	}{
+		{"7, 9", 2, false}, {"7,7", 0, false}, {"07", 0, false}, {"all-paired ", 0, false},
+		{"all-paired", 0, true}, {"", 0, false},
+	} {
+		t.Setenv("LAUNCHER_VIDEO_DEVICE_IDS", test.scope)
+		cfg, err = Load()
+		require.NoError(t, err)
+		require.EqualValues(t, 33, cfg.LauncherVideo.GroupID)
+		require.Len(t, cfg.LauncherVideo.DeviceIDs, test.size)
+		require.Equal(t, test.all, cfg.LauncherVideo.AllDevices)
+	}
+}
+
 func TestLauncherImageConfigFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("LAUNCHER_IMAGE_GROUP_ID", "14")

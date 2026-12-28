@@ -86,6 +86,7 @@ func APIKeyFromService(k *service.APIKey) *APIKey {
 		displayKey = "aw-device:managed"
 	}
 	out := &APIKey{
+		LauncherVideo:      k.IsLauncherVideoKey(),
 		LauncherImage:      k.IsLauncherImageKey(),
 		ID:                 k.ID,
 		UserID:             k.UserID,
