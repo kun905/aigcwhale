@@ -47,6 +47,8 @@ func (videoRecoveryFixture) GetByIdempotencyKey(_ context.Context, digest string
 
 const videoOrder = "1234567890abcdef1234567890abcdef"
 const videoTestBody = `{"model":"rh-seedance-2.0-mini","resolution":"480p","duration":4,"ratio":"16:9","generate_audio":false,"content":[{"type":"text","text":"Ocean at dawn"}]}`
+const videoFrameBody = `{"model":"rh-seedance-2.0-mini","resolution":"480p","duration":4,"ratio":"16:9","generate_audio":false,"content":[{"type":"text","text":"Ocean at dawn"},{"type":"image_url","role":"first_frame","image_url":{"url":"https://cdn.example.com/first.png"}},{"type":"image_url","role":"last_frame","image_url":{"url":"https://cdn.example.com/last.png"}}]}`
+const videoReferenceBody = `{"model":"rh-seedance-2.0-mini","resolution":"480p","duration":4,"ratio":"16:9","generate_audio":false,"content":[{"type":"text","text":"Ocean at dawn"},{"type":"image_url","role":"reference_image","image_url":{"url":"https://cdn.example.com/reference.png"}},{"type":"video_url","role":"reference_video","video_url":{"url":"https://cdn.example.com/reference.mp4"}},{"type":"audio_url","role":"reference_audio","audio_url":{"url":"https://cdn.example.com/reference.mp3"}}]}`
 
 func TestLauncherVideoDeviceAndQuote(t *testing.T) {
 	ctx := context.Background()
@@ -81,6 +83,10 @@ func TestLauncherVideoDeviceAndQuote(t *testing.T) {
 	}
 	quotePayload := func(body string) string {
 		return strings.Replace(body, `"content":[{"type":"text","text":"Ocean at dawn"}]`, fmt.Sprintf(`"request_sha256":"%x"`, sha256.Sum256([]byte(body))), 1)
+	}
+	referenceQuotePayload := func(body string) string {
+		quoted := strings.Replace(body, `"text":"Ocean at dawn"`, `"text":"quote"`, 1)
+		return strings.TrimSuffix(quoted, "}") + fmt.Sprintf(`,"request_sha256":"%x"}`, sha256.Sum256([]byte(body)))
 	}
 	quote := func(body, idem string, code int) gjson.Result {
 		t.Helper()
@@ -141,6 +147,20 @@ func TestLauncherVideoDeviceAndQuote(t *testing.T) {
 	mismatchedKey, err := svc.GatewayCredential(ctx, mismatch.Get("token").String(), "POST", tasks)
 	require.NoError(t, err)
 	require.False(t, mismatchedKey.CheckVideoQuote(videoOrder, []byte(videoTestBody)))
+	u.Balance = 12
+	for _, body := range []string{videoFrameBody, videoReferenceBody} {
+		q = rawQuote(referenceQuotePayload(body), videoOrder, 200)
+		require.True(t, q.Get("token").Exists())
+		key, err := svc.GatewayCredential(ctx, q.Get("token").String(), "POST", tasks)
+		require.NoError(t, err)
+		require.True(t, key.CheckVideoQuote(videoOrder, []byte(body)))
+	}
+	u.Balance = 4
+	badReference := strings.Replace(videoFrameBody, `"role":"last_frame"`, `"role":"reference_image"`, 1)
+	badReference = strings.Replace(badReference, `last.png`, `extra.png`, 1)
+	rawQuote(referenceQuotePayload(badReference), videoOrder, 400)
+	rawQuote(strings.Replace(referenceQuotePayload(videoFrameBody), `"text":"quote"`, `"text":"Ocean at dawn"`, 1), videoOrder, 400)
+	rawQuote(strings.Replace(referenceQuotePayload(videoFrameBody), `"image_url":{"url":"https://cdn.example.com/first.png"}`, `"image_url":{"url":"https://cdn.example.com/first.png"},"extra":true`, 1), videoOrder, 400)
 
 	require.False(t, k.CheckVideoQuote(strings.Repeat("f", 32), []byte(videoTestBody)))
 	require.False(t, k.CheckVideoQuote(videoOrder, []byte(strings.Replace(videoTestBody, "dawn", "night", 1))))

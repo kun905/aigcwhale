@@ -40,13 +40,14 @@ type LauncherVideoRepository interface {
 	SetLauncherVideo(context.Context, int64, int64, *APIKey, int) (LauncherVideoBinding, error)
 }
 type LauncherVideoStatus struct {
-	Enabled   bool     `json:"enabled"`
-	Available bool     `json:"available"`
-	CanSubmit bool     `json:"can_submit"`
-	CanPoll   bool     `json:"can_poll"`
-	GroupID   int64    `json:"group_id,omitempty"`
-	Models    []string `json:"models,omitempty"`
-	Mode      string   `json:"mode"`
+	Enabled       bool     `json:"enabled"`
+	Available     bool     `json:"available"`
+	CanSubmit     bool     `json:"can_submit"`
+	CanPoll       bool     `json:"can_poll"`
+	GroupID       int64    `json:"group_id,omitempty"`
+	Models        []string `json:"models,omitempty"`
+	Mode          string   `json:"mode"`
+	ReferenceMode string   `json:"reference_mode,omitempty"`
 }
 type LauncherVideoQuote struct {
 	DeviceID    int64   `json:"device_id"`
@@ -125,7 +126,7 @@ func (s *APIKeyService) launcherVideoStatus(ctx context.Context, g LauncherGrant
 	if !visible && !g.VideoEnabled && (!g.VideoBound || s.cfg == nil || s.cfg.LauncherVideo.GroupID <= 0) {
 		return nil
 	}
-	result := &LauncherVideoStatus{Enabled: g.VideoEnabled, Mode: "text-v1"}
+	result := &LauncherVideoStatus{Enabled: g.VideoEnabled, Mode: "text-v1", ReferenceMode: "url-v1"}
 	b, err := s.videoBinding(ctx, g)
 	if err != nil {
 		return result
@@ -204,8 +205,9 @@ func (s *APIKeyService) SetLauncherVideoEnabled(ctx context.Context, session str
 	return err
 }
 
-// The initial scope deliberately excludes URLs, file paths and callback fields.
-// Only the exact schema shown in the native confirmation window is accepted.
+// Launcher requests accept the exact schema below. Reference media is limited
+// to public HTTP(S) URLs. Local paths, callback fields and arbitrary upstream
+// parameters are never accepted.
 func videoFields(v gjson.Result, fields ...string) bool {
 	if !v.IsObject() {
 		return false
@@ -232,7 +234,16 @@ func parseLauncherVideo(body []byte) (*RHVideoInput, string, error) {
 		return nil, "", ErrLauncherVideoInput
 	}
 	content := root.Get("content").Array()
-	if len(content) != 1 || !videoFields(content[0], "type", "text") || content[0].Get("type").String() != "text" {
+	textCount := 0
+	for _, item := range content {
+		if !launcherVideoContentItem(item) {
+			return nil, "", ErrLauncherVideoInput
+		}
+		if item.Get("type").String() == "text" {
+			textCount++
+		}
+	}
+	if textCount != 1 {
 		return nil, "", ErrLauncherVideoInput
 	}
 	model := root.Get("model").String()
@@ -244,12 +255,56 @@ func parseLauncherVideo(body []byte) (*RHVideoInput, string, error) {
 	return in, model, nil
 }
 
+func launcherVideoContentItem(item gjson.Result) bool {
+	if !item.IsObject() {
+		return false
+	}
+	typ := item.Get("type").String()
+	allowed := []string{"type"}
+	var media string
+	switch typ {
+	case "text":
+		allowed = append(allowed, "text")
+	case "image_url":
+		allowed = append(allowed, "role", "image_url")
+		media = "image_url"
+	case "video_url":
+		allowed = append(allowed, "role", "video_url")
+		media = "video_url"
+	case "audio_url":
+		allowed = append(allowed, "role", "audio_url")
+		media = "audio_url"
+	default:
+		return false
+	}
+	seen := make(map[string]bool)
+	valid := true
+	item.ForEach(func(key, value gjson.Result) bool {
+		name := key.String()
+		if !slices.Contains(allowed, name) || seen[name] || value.Type == gjson.Null {
+			valid = false
+			return false
+		}
+		seen[name] = true
+		return true
+	})
+	if !valid || !seen["type"] {
+		return false
+	}
+	if typ == "text" {
+		return seen["text"] && len(seen) == 2
+	}
+	if !seen[media] || len(seen) < 2 || len(seen) > 3 {
+		return false
+	}
+	return videoFields(item.Get(media), "url")
+}
+
 // Quote requests never carry a prompt. For creation the client commits to
 // the exact serialized body with a digest. Also bind the visible fields:
 // matching a digest supplied by a client must not let it change the price.
 func parseVideoEstimate(body []byte) (*RHVideoInput, string, string, error) {
-	if len(body) > 4096 || !utf8.Valid(body) || !json.Valid(body) ||
-		!videoFields(gjson.ParseBytes(body), "model", "duration", "resolution", "ratio", "generate_audio", "request_sha256") {
+	if len(body) > 32768 || !utf8.Valid(body) || !json.Valid(body) || !launcherVideoEstimateFields(gjson.ParseBytes(body)) {
 		return nil, "", "", ErrLauncherVideoInput
 	}
 	var fields map[string]json.RawMessage
@@ -259,13 +314,69 @@ func parseVideoEstimate(body []byte) (*RHVideoInput, string, string, error) {
 		return nil, "", "", ErrLauncherVideoInput
 	}
 	delete(fields, "request_sha256")
-	fields["content"] = json.RawMessage(`[{"type":"text","text":"quote"}]`)
+	if raw, ok := fields["content"]; ok {
+		var content []rhVideoContent
+		if json.Unmarshal(raw, &content) != nil || len(content) == 0 {
+			return nil, "", "", ErrLauncherVideoInput
+		}
+		textCount := 0
+		for i := range content {
+			if content[i].Type == "text" {
+				textCount++
+				if content[i].Text != "quote" {
+					return nil, "", "", ErrLauncherVideoInput
+				}
+			}
+		}
+		if textCount != 1 {
+			return nil, "", "", ErrLauncherVideoInput
+		}
+		// Keep the original JSON. Re-marshalling rhVideoContent would add null
+		// fields for media items and fail the strict creation parser.
+		fields["content"] = raw
+	} else {
+		fields["content"] = json.RawMessage(`[{"type":"text","text":"quote"}]`)
+	}
 	preview, err := json.Marshal(fields)
 	if err != nil {
 		return nil, "", "", ErrLauncherVideoInput
 	}
 	input, model, err := parseLauncherVideo(preview)
 	return input, model, commitment, err
+}
+
+func launcherVideoEstimateFields(v gjson.Result) bool {
+	if !v.IsObject() {
+		return false
+	}
+	allowed := map[string]bool{
+		"model": true, "duration": true, "resolution": true, "ratio": true,
+		"generate_audio": true, "request_sha256": true, "content": true,
+	}
+	required := map[string]bool{
+		"model": true, "duration": true, "resolution": true, "ratio": true,
+		"generate_audio": true, "request_sha256": true,
+	}
+	seen := make(map[string]bool)
+	valid := true
+	v.ForEach(func(key, value gjson.Result) bool {
+		name := key.String()
+		if !allowed[name] || seen[name] || value.Type == gjson.Null {
+			valid = false
+			return false
+		}
+		seen[name] = true
+		return true
+	})
+	if !valid {
+		return false
+	}
+	for name := range required {
+		if !seen[name] {
+			return false
+		}
+	}
+	return true
 }
 
 func videoQuoteBinding(input *RHVideoInput, model, digest string) string {
