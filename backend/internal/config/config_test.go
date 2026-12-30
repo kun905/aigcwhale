@@ -135,8 +135,10 @@ func TestLauncherVideoConfigFromEnv(t *testing.T) {
 	require.Empty(t, cfg.LauncherVideo.DeviceIDs)
 	require.Zero(t, cfg.LauncherVideo.GroupID)
 	require.False(t, cfg.LauncherVideo.UploadEnabled)
+	require.Equal(t, "local", cfg.LauncherVideo.UploadProvider)
 	require.Empty(t, cfg.LauncherVideo.UploadDir)
 	t.Setenv("LAUNCHER_VIDEO_UPLOAD_ENABLED", "true")
+	t.Setenv("LAUNCHER_VIDEO_UPLOAD_PROVIDER", "runninghub")
 	t.Setenv("LAUNCHER_VIDEO_UPLOAD_DIR", "/private/launcher-media")
 	t.Setenv("LAUNCHER_VIDEO_GROUP_ID", "33")
 	for _, test := range []struct {
@@ -152,6 +154,7 @@ func TestLauncherVideoConfigFromEnv(t *testing.T) {
 		require.NoError(t, err)
 		require.EqualValues(t, 33, cfg.LauncherVideo.GroupID)
 		require.True(t, cfg.LauncherVideo.UploadEnabled)
+		require.Equal(t, "runninghub", cfg.LauncherVideo.UploadProvider)
 		require.Equal(t, "/private/launcher-media", cfg.LauncherVideo.UploadDir)
 		require.Len(t, cfg.LauncherVideo.DeviceIDs, test.size)
 		require.Equal(t, test.all, cfg.LauncherVideo.AllDevices)

@@ -37,6 +37,8 @@ func launcherReply(c *gin.Context, data any, err error) {
 		response.BadRequest(c, "请检查视频模型、提示词、时长、画面比例和分辨率。")
 	case errors.Is(err, service.ErrLauncherMediaInput):
 		response.BadRequest(c, "请检查素材格式、文件大小和完整性。")
+	case errors.Is(err, service.ErrLauncherMediaMode):
+		response.Error(c, http.StatusConflict, "上传方式已变化，请刷新账户后再确认素材。")
 	case errors.Is(err, service.ErrLauncherMediaLimited):
 		response.Error(c, http.StatusTooManyRequests, "参考素材上传达到限制，请稍后再试。")
 	case errors.Is(err, service.ErrLauncherMediaUnavailable):

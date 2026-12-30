@@ -16,12 +16,14 @@ func (h *APIKeyHandler) LauncherVideoUpload(c *gin.Context) {
 		return
 	}
 	kind, ok := strings.CutPrefix(r.URL.RawQuery, "kind=")
+	mode := r.Header.Values("X-AIWhale-Upload-Mode")
 	if !ok || r.ContentLength <= 0 || len(r.TransferEncoding) != 0 || len(r.Header.Values("Content-Type")) != 1 ||
+		len(mode) > 1 || (len(mode) == 1 && mode[0] == "") ||
 		len(r.Header.Values("Content-Encoding")) != 0 || len(r.Header.Values("Content-Range")) != 0 {
 		launcherReply(c, nil, service.ErrLauncherMediaInput)
 		return
 	}
-	media, err := h.apiKeyService.UploadLauncherVideoMedia(r.Context(), launcherBearer(c), kind, r.Header.Get("Content-Type"), r.ContentLength, r.Body)
+	media, err := h.apiKeyService.UploadLauncherVideoMedia(r.Context(), launcherBearer(c), r.Header.Get("X-AIWhale-Upload-Mode"), kind, r.Header.Get("Content-Type"), r.ContentLength, r.Body)
 	launcherReply(c, media, err)
 }
 

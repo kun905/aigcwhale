@@ -342,6 +342,7 @@ type LauncherVideoConfig struct {
 	DeviceIDs        map[int64]struct{} `mapstructure:"-" json:"-"`
 	GroupID          int64              `mapstructure:"group_id"`
 	UploadEnabled    bool               `mapstructure:"upload_enabled"`
+	UploadProvider   string             `mapstructure:"upload_provider"`
 	UploadDir        string             `mapstructure:"upload_dir"`
 	UploadDeviceIDs  map[int64]struct{} `mapstructure:"-" json:"-"`
 	UploadAllDevices bool               `mapstructure:"-" json:"-"`
@@ -2489,6 +2490,7 @@ func setDefaults() {
 	viper.SetDefault("image_storage.enabled", false)
 	viper.SetDefault("launcher_video.group_id", 0)
 	viper.SetDefault("launcher_video.upload_enabled", false)
+	viper.SetDefault("launcher_video.upload_provider", "local")
 	viper.SetDefault("launcher_video.upload_dir", "")
 	viper.SetDefault("launcher_image.group_id", 0)
 	viper.SetDefault("launcher_image.models", "")

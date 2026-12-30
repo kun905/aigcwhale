@@ -27,10 +27,24 @@ import (
 
 const mediaPath = "/api/v1/launcher/video-material"
 const uploadPath = "/api/v1/launcher/video-upload?kind="
+const mediaModeHeader = "X-AIWhale-Upload-Mode"
+const providerMediaURL = "https://media.example.com/input/openapi/unit.png?signature=fixture-only"
+
+type fixtureUploader func(context.Context, int64, io.Reader, int64, string) (string, error)
+
+func (fn fixtureUploader) UploadLauncherMedia(ctx context.Context, groupID int64, file io.Reader, size int64, mimeType string) (string, error) {
+	return fn(ctx, groupID, file, size, mimeType)
+}
 
 func newLauncherMediaFixture(t *testing.T, enabled bool) *launcherImageHTTPFixture {
 	t.Helper()
+	return newLauncherMediaProviderFixture(t, enabled, "")
+}
+
+func newLauncherMediaProviderFixture(t *testing.T, enabled bool, provider string) *launcherImageHTTPFixture {
+	t.Helper()
 	cfg := &config.Config{LauncherVideo: config.LauncherVideoConfig{GroupID: 33, AllDevices: true, UploadEnabled: enabled, UploadAllDevices: true, UploadDir: filepath.Join(t.TempDir(), "media")}}
+	cfg.LauncherVideo.UploadProvider = provider
 	cfg.JWT.Secret = strings.Repeat("test-only-", 5)
 	u := &service.User{ID: 1, Balance: 100, Status: service.StatusActive, TokenVersionResolved: true}
 	g := &service.Group{ID: 33, Name: "Video", RateMultiplier: 1.5, Platform: service.PlatformOpenAI, Status: service.StatusActive, SubscriptionType: service.SubscriptionTypeStandard, AllowImageGeneration: true, ModelAllowlist: service.GroupModelAllowlist{Enabled: true, Models: []string{"rh-seedance-2.0-mini"}}}
@@ -55,6 +69,10 @@ func mediaHTTP(f *launcherImageHTTPFixture, r *http.Request, expected int) *http
 	f.router.ServeHTTP(w, r)
 	require.Equal(f.t, expected, w.Code)
 	require.Contains(f.t, w.Header().Get("Cache-Control"), "no-store")
+	for _, private := range []string{"media.example.com", "fixture-only"} {
+		require.NotContains(f.t, w.Body.String(), private)
+		require.NotContains(f.t, fmt.Sprint(w.Header()), private)
+	}
 	if expected >= 400 {
 		require.NotContains(f.t, w.Body.String(), f.session)
 		require.NotContains(f.t, w.Body.String(), "?token=")
@@ -110,6 +128,138 @@ func mediaTestPNG(t *testing.T) []byte {
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4, 4))))
 	return buf.Bytes()
+}
+
+func TestLauncherMediaUploadMode(t *testing.T) {
+	data := mediaTestPNG(t)
+	for _, provider := range []string{"local", "runninghub"} {
+		t.Run(provider, func(t *testing.T) {
+			f := newLauncherMediaProviderFixture(t, true, provider)
+			f.svc.SetLauncherMediaUploader(fixtureUploader(func(context.Context, int64, io.Reader, int64, string) (string, error) {
+				t.Fatal("missing or mismatched consent must not reach the provider")
+				return "", nil
+			}))
+			f.call("/video", `{"enabled":true}`, 200)
+			bad := [][]string{{""}, {"unknown"}, {"local-v1"}, {"runninghub-v1", "runninghub-v1"}, {"runninghub-v1, local-v1"}}
+			// A valid but stale consent needs a refresh, not a different file.
+			stale := mediaRequest(f, "POST", uploadPath+"image", "image/png", data)
+			if provider == "local" {
+				stale.Header.Set(mediaModeHeader, "runninghub-v1")
+			}
+			mediaHTTP(f, stale, http.StatusConflict)
+			for _, modes := range bad {
+				req := mediaRequest(f, "POST", uploadPath+"image", "image/png", data)
+				for _, mode := range modes {
+					req.Header.Add(mediaModeHeader, mode)
+				}
+				mediaHTTP(f, req, 400)
+			}
+			files, err := os.ReadDir(f.cfg.LauncherVideo.UploadDir)
+			require.NoError(t, err)
+			require.Empty(t, files)
+		})
+	}
+}
+
+func TestLauncherMediaOfficialReceipt(t *testing.T) {
+	f := newLauncherMediaProviderFixture(t, true, "runninghub")
+	data := mediaTestPNG(t)
+	calls := 0
+	f.svc.SetLauncherMediaUploader(fixtureUploader(func(ctx context.Context, group int64, file io.Reader, size int64, mime string) (string, error) {
+		calls++
+		require.NoError(t, ctx.Err())
+		require.EqualValues(t, 33, group)
+		require.EqualValues(t, len(data), size)
+		require.Equal(t, "image/png", mime)
+		got, err := io.ReadAll(file)
+		require.NoError(t, err)
+		require.Equal(t, data, got)
+		return providerMediaURL, nil
+	}))
+	request := func() *http.Request {
+		r := mediaRequest(f, "POST", uploadPath+"image", "image/png", data)
+		r.Header.Set(mediaModeHeader, "runninghub-v1")
+		return r
+	}
+	mediaHTTP(f, request(), 403)
+	f.call("/video", `{"enabled":true}`, 200)
+	require.Equal(t, "runninghub-v1", gjson.Get(f.call("/status", "", 200), "data.video.upload_mode").String())
+	unauthorized := request()
+	unauthorized.Header.Set("Authorization", "Bearer invalid")
+	mediaHTTP(f, unauthorized, 401)
+	wrongType := request()
+	wrongType.Header.Set("Content-Type", "image/jpeg")
+	mediaHTTP(f, wrongType, 400)
+	cfg := &f.cfg.LauncherVideo
+	cfg.UploadAllDevices = false
+	cfg.UploadDeviceIDs = map[int64]struct{}{39: {}}
+	revoked := request()
+	revoked.Body = io.NopCloser(revokeUploadScopeReader{revoked.Body, cfg})
+	mediaHTTP(f, revoked, 403)
+	require.Zero(t, calls)
+
+	cfg.UploadAllDevices = true
+	w := mediaHTTP(f, request(), 200)
+	require.Equal(t, 1, calls)
+	receipt := gjson.GetBytes(w.Body.Bytes(), "data")
+	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(data)), receipt.Get("sha256").String())
+	require.InDelta(t, time.Now().Add(30*time.Minute).Unix(), receipt.Get("expires_at").Int(), 3)
+	link := receipt.Get("url").String()
+	require.Regexp(t, `^https://sub\.aigcwhale\.top/api/v1/launcher/video-material\?token=[0-9a-f]{64}$`, link)
+	path := strings.TrimPrefix(link, "https://sub.aigcwhale.top")
+	for _, method := range []string{"GET", "HEAD"} {
+		hidden := mediaHTTP(f, mediaRequest(f, method, path, "", nil), 404)
+		require.Empty(t, hidden.Header().Get("Location"))
+		require.Empty(t, hidden.Body.Bytes())
+	}
+	body := strings.Replace(videoFrameBody, "https://cdn.example.com/first.png", link, 1)
+	token := mediaQuote(f, body, 200)
+	key, err := f.svc.GatewayCredential(context.Background(), token, "POST", service.LauncherVideoTasks)
+	require.NoError(t, err)
+	require.True(t, key.CheckVideoQuote(videoOrder, []byte(body)))
+	require.False(t, key.CheckVideoQuote(videoOrder, []byte(strings.Replace(body, link, providerMediaURL, 1))))
+	mediaQuote(f, strings.Replace(videoReferenceBody, "https://cdn.example.com/reference.mp4", link, 1), 400)
+	f.keys.device.KeyID = 42
+	mediaQuote(f, body, 400)
+	mediaHTTP(f, mediaRequest(f, "DELETE", path, "", nil), 403)
+	f.keys.device.KeyID = 39
+	f.call("/video", `{"enabled":false}`, 200)
+	mediaHTTP(f, mediaRequest(f, "DELETE", path, "", nil), 200)
+	mediaHTTP(f, mediaRequest(f, "DELETE", path, "", nil), 200)
+	require.False(t, key.CheckVideoQuote(videoOrder, []byte(body)))
+	f.call("/video", `{"enabled":true}`, 200)
+	mediaQuote(f, body, 400)
+	require.Equal(t, 1, calls)
+}
+
+func TestLauncherMediaOfficialUploadFailure(t *testing.T) {
+	f := newLauncherMediaProviderFixture(t, true, "runninghub")
+	f.call("/video", `{"enabled":true}`, 200)
+	newRequest := func() *http.Request {
+		req := mediaRequest(f, "POST", uploadPath+"image", "image/png", mediaTestPNG(t))
+		req.Header.Set(mediaModeHeader, "runninghub-v1")
+		return req
+	}
+	require.False(t, gjson.Get(f.call("/status", "", 200), "data.video.upload_mode").Exists())
+	mediaHTTP(f, newRequest(), 503)
+	calls := 0
+	f.svc.SetLauncherMediaUploader(fixtureUploader(func(context.Context, int64, io.Reader, int64, string) (string, error) {
+		calls++
+		if calls == 2 {
+			// Device permission may change while the network call is in progress.
+			f.cfg.LauncherVideo.UploadAllDevices = false
+			return providerMediaURL, nil
+		}
+		return "", fmt.Errorf("private upstream response %s", providerMediaURL)
+	}))
+	mediaHTTP(f, newRequest(), 503)
+	require.Equal(t, 1, calls)
+	mediaHTTP(f, newRequest(), 403)
+	require.Equal(t, 2, calls)
+	files, err := os.ReadDir(f.cfg.LauncherVideo.UploadDir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+	require.NotEmpty(t, mediaQuote(f, videoReferenceBody, 200))
 }
 
 type revokeUploadScopeReader struct {

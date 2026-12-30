@@ -44,7 +44,22 @@ Windows v0.7.0 支持文生视频，v0.8.0 增加首尾帧和参考链接，v0.9
 
 ### 服务范围
 
-仅适用于 AI Whale 的视频设备授权。启用后，已绑定、可提交且在上传名单内的设备在状态响应中获得 `video.upload_mode=local-v1`。原有 `reference_mode=url-v1`、文生视频、纯链接参考和查单保持兼容。未配置或目录不可用时不提供本地上传能力。
+仅适用于 AI Whale 的视频设备授权。已绑定、可提交且在上传名单内的设备才能收到 `video.upload_mode`。原有 `reference_mode=url-v1`、文生视频、纯链接参考和查单保持兼容。未启用、目录不可用或上传方式未知时不提供本地上传能力。
+
+| `LAUNCHER_VIDEO_UPLOAD_PROVIDER` | 启动器收到的模式 | 上传确认后的处理 |
+|---|---|---|
+| `local`（默认） | `local-v1` | 沿用本站临时文件，兼容 v0.9.0-beta.1。上传请求不带模式头。 |
+| `runninghub` | `runninghub-v1` | v0.9.0-beta.2 起支持。上传请求必须带唯一的 `X-AIWhale-Upload-Mode: runninghub-v1`。先征得上传同意，再转交 RunningHub。 |
+
+版本较旧的客户端没有官方上传确认界面。服务端拒绝缺少同意标识、模式不匹配或重复的请求头。上传失败不会改走其他账号、其他服务或本地托管。
+
+### RunningHub 官方上传
+
+1. 在启动器里确认上传后，即使只询价，原文件也会被发送给 RunningHub。Sub2API 核对设备、余额、分组和文件格式，以私有临时文件固定本次上传内容。转发前再次核对权限。
+2. 只从当前视频组中选择可调度的海外 Seedance 账号，使用该账号已有的服务端凭据。以匿名文件名、固定 `file` 字段向 `https://www.runninghub.ai/openapi/v2/media/upload/binary` 发送 multipart 请求。禁止重定向，不附带本机路径、设备会话或提示词。
+3. 核对上传响应状态、素材类型、字节数和 HTTPS `download_url`。立即删除本次临时文件，再次核对权限后才签发本站凭据。整个过程不需要保存原始链接到数据库。官方地址只保存在应用进程内，当前方案要求单实例。
+4. 客户端用本站凭据询价并确认费用。服务端用原始请求正文验证报价签名、设备归属、素材类型和有效期。创建任务时只在发给模型的副本中替换首尾帧及全能参考地址。请求摘要和幂等校验一直使用原始正文，外部 HTTPS 素材维持原顺序和内容。
+5. 取消、过期或应用重启会使对应的本站凭据失效。用户如果还需要引用已失效的素材，须重新确认上传。撤销本站凭据无法撤回已转交的原件。[官方上传说明](https://www.runninghub.cn/runninghub-api-doc-cn/api-425749007)标注链接有效期为一天，链接过期不代表官方已删除文件。已受理的任务按原编号查单，无需重新上传或提交。
 
 本地上传试用单独配置 `LAUNCHER_VIDEO_UPLOAD_DEVICE_IDS`。例如，当前设备的 `device_id` 为 39 时只填 `39`，两台可填 `39,40`。必须是互不重复的正整数。名单为空、出现重复编号或任一项格式错误，整份名单关闭。仅环境变量精确值 `all` 可将上传范围扩展到所有原本具备视频提交权限的设备。配置文件的 `launcher_video.upload_device_ids` 仅接收带引号的数字列表字符串。保留原 `LAUNCHER_VIDEO_DEVICE_IDS` 不变，其全量值 `all-paired` 不适用于上传名单。
 
@@ -57,18 +72,18 @@ Windows v0.7.0 支持文生视频，v0.8.0 增加首尾帧和参考链接，v0.9
 | `POST /api/v1/launcher/video-upload?kind=image` | 设备 Bearer 凭据，原始 JPEG、PNG 或静态 WebP，最多 10 MiB |
 | 同一路径，`kind=video` | MP4，有视频轨，最多 50 MiB |
 | 同一路径，`kind=audio` | PCM 或浮点 WAV、MP3，最多 10 MiB |
-| `GET` 或 `HEAD /api/v1/launcher/video-material?token=…` | 持链接读取，支持 Range。无效或过期返回 404 |
-| `DELETE` 同一素材地址 | 同账号同设备 Bearer 凭据，可在取消或上传中断后回收 |
+| `GET` 或 `HEAD /api/v1/launcher/video-material?token=…` | 仅本地托管支持读取和 Range。官方模式签发的凭据始终返回 404，无跳转 |
+| `DELETE` 同一素材地址 | 同账号同设备 Bearer 凭据，撤销本站凭据，回收本地托管文件 |
 
 上传须提供准确的 Content-Length 与单一 Content-Type，依次支持 `image/jpeg`、`image/png`、`image/webp`、`video/mp4`、`audio/wav` 和 `audio/mpeg`，不支持 multipart、分块或内容压缩。服务端检查容器结构，不保证上游接受每种编码。
 
-成功响应的 data 包含 `url`、`sha256` 和 `expires_at`（Unix 秒）。链接为固定 HTTPS 域名 `sub.aigcwhale.top` 下 256 位随机令牌，有效期 30 分钟。链接持有人可在有效期内读取，不能写日志或发到聊天里。已受理或结果不确定时保留链接供上游读取，服务端每分钟清理过期文件，重启时恢复未过期文件并清理未完成写入。
+成功响应的 data 包含 `url`、`sha256` 和 `expires_at`（Unix 秒）。两种模式均使用固定 HTTPS 域名 `sub.aigcwhale.top` 下的 256 位随机令牌，有效期 30 分钟。凭据和上游地址均不得写日志或发到聊天里。仅本地托管的旧链接允许持有人在有效期内读取，服务端每分钟清理过期文件，重启时恢复未过期的本地文件并清理未完成写入。
 
 ### 上线前检查
 
 1. 保持现有分组和设备授权。开启前核对唯一实例、专用目录与可用空间，无需数据库迁移。单实例最多占用 2 GiB、2048 个文件，单账号最多 512 MiB、128 个文件，单设备最多 256 MiB、64 个文件。并发写入最多 16 个，账号及设备每分钟分别限 120、60 次，另有入口 IP 限流。
 2. 设置 `LAUNCHER_VIDEO_UPLOAD_DIR` 为受限的独立持久化目录，Linux 权限 0700，排除静态分发及备份。只有一个实例可以写入该目录。设置 `LAUNCHER_VIDEO_UPLOAD_ENABLED=true`。不要使用图片生成站的存储桶。
-3. HTTPS 代理须透传请求类型、Content-Length、Range、授权和查询参数。上传体限制至少为 50 MiB，素材响应禁止缓存，禁止记录请求体、响应体及带查询参数的完整请求行。访问日志如需路径，只记录不含参数的路径。另核对代理错误日志、监控和追踪系统的脱敏。
+3. 切换官方上传时显式设置 `LAUNCHER_VIDEO_UPLOAD_PROVIDER=runninghub`，保持原有设备名单。HTTPS 代理须透传 `X-AIWhale-Upload-Mode`、请求类型、Content-Length、Range、授权和查询参数。上传体限制至少为 50 MiB，素材响应禁止缓存，禁止记录请求体、响应体及带查询参数的完整请求行。访问日志如需路径，只记录不含参数的路径。另核对代理错误日志、监控和追踪系统的脱敏。
 4. 受控设备先检验上传、限时读取、取消及报价。回滚前暂停新请求并等待在途订单取完素材，确认目录清理完成后关闭上传。进程停机期间不会执行定时清理，恢复后需保留原目录配置供清理。
 
 ### 本地验证

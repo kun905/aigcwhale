@@ -146,7 +146,7 @@ func (s *APIKeyService) launcherVideoStatus(ctx context.Context, g LauncherGrant
 		result.CanPoll = true
 		result.CanSubmit = visible && b.Enabled && u.Balance > 0 && k.Quota == 0 && !k.HasRateLimits()
 		if result.CanSubmit && s.mediaForDevice(g.KeyID) != nil {
-			result.UploadMode = "local-v1"
+			result.UploadMode = s.launcherUploadMode()
 		}
 	} else {
 		group, err = s.groupRepo.GetByIDLite(ctx, s.cfg.LauncherVideo.GroupID)

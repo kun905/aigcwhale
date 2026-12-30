@@ -300,6 +300,7 @@ type RateLimitCacheInvalidator interface {
 
 type APIKeyService struct {
 	launcherMedia             *launcherMediaStore
+	launcherUploader          LauncherMediaUploader
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
 	groupRepo                 GroupRepository

@@ -43,7 +43,13 @@ var launcherMediaTypes = map[string]launcherMediaType{
 type launcherMediaEntry struct {
 	name, ext                   string
 	user, device, expires, size int64
+	// A provider URL is strictly memory-only. A restart invalidates the
+	// receipt; it never turns it into a public local download.
+	remoteURL string
 }
+
+func (e launcherMediaEntry) pending() bool { return e.name == "" && e.remoteURL == "" }
+
 type launcherMediaStore struct {
 	mu       sync.Mutex
 	root     *os.Root
@@ -141,7 +147,7 @@ func (m *launcherMediaStore) restore() error {
 			}
 			continue
 		}
-		m.entries[parts[1]] = launcherMediaEntry{name, parts[5], user, device, expires, info.Size()}
+		m.entries[parts[1]] = launcherMediaEntry{name: name, ext: parts[5], user: user, device: device, expires: expires, size: info.Size()}
 	}
 	return nil
 }
@@ -149,6 +155,10 @@ func (m *launcherMediaStore) restore() error {
 // An expired or explicitly revoked entry is unreadable even if the OS
 // postpones unlinking an open file. Retry the unlink on the next tick.
 func (m *launcherMediaStore) removeLocked(key string, entry launcherMediaEntry) {
+	if entry.remoteURL != "" {
+		delete(m.entries, key)
+		return
+	}
 	if err := m.root.Remove(entry.name); err == nil || errors.Is(err, os.ErrNotExist) {
 		delete(m.entries, key)
 	} else {
@@ -164,7 +174,7 @@ func (m *launcherMediaStore) cleanup() {
 	}
 	now := time.Now().Unix()
 	for key, entry := range m.entries {
-		if entry.name != "" && entry.expires <= now {
+		if !entry.pending() && entry.expires <= now {
 			m.removeLocked(key, entry)
 		}
 	}
@@ -186,6 +196,7 @@ func (s *APIKeyService) StopLauncherMedia() {
 		}
 		_ = m.root.Close()
 		m.root = nil
+		clear(m.entries)
 	}
 }
 
@@ -202,7 +213,7 @@ func (m *launcherMediaStore) reserve(key string, entry launcherMediaEntry) (*os.
 	var userFiles, deviceFiles, active int
 	for _, e := range m.entries {
 		total += e.size
-		if e.name == "" {
+		if e.pending() {
 			active++
 		}
 		if e.user == entry.user {
@@ -227,6 +238,10 @@ func (m *launcherMediaStore) reserve(key string, entry launcherMediaEntry) (*os.
 }
 
 func (m *launcherMediaStore) put(entry launcherMediaEntry, body io.Reader, recheck func() error) (*LauncherMediaReceipt, error) {
+	return m.putWithProvider(entry, body, recheck, nil)
+}
+
+func (m *launcherMediaStore) putWithProvider(entry launcherMediaEntry, body io.Reader, recheck func() error, forward func(io.Reader) (string, error)) (*LauncherMediaReceipt, error) {
 	token, err := launcherSecret()
 	if err != nil {
 		return nil, ErrLauncherMediaUnavailable
@@ -250,7 +265,7 @@ func (m *launcherMediaStore) put(entry launcherMediaEntry, body io.Reader, reche
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		if e := m.entries[key]; e.name == "" && m.root != nil {
+		if e, ok := m.entries[key]; ok && e.pending() && m.root != nil {
 			// Keep an undeletable partial file charged against quotas until
 			// the next sweep. It is never eligible for public reads.
 			e.name = partial
@@ -262,20 +277,39 @@ func (m *launcherMediaStore) put(entry launcherMediaEntry, body io.Reader, reche
 	if err != nil || n != entry.size || validateLauncherMedia(f, launcherMediaTypes[entry.ext].mime) != nil {
 		return nil, ErrLauncherMediaInput
 	}
+	if forward != nil {
+		// Never forward even one byte before checking size, file format and
+		// active device consent. Network I/O must not hold the store lock.
+		if err = recheck(); err != nil {
+			return nil, err
+		}
+		entry.remoteURL, err = forward(io.NewSectionReader(f, 0, entry.size))
+		if err != nil || !validRHUploadURL(entry.remoteURL) {
+			return nil, ErrLauncherMediaUnavailable
+		}
+	}
 	err = f.Close()
 	f = nil
 	if err != nil {
+		return nil, ErrLauncherMediaUnavailable
+	}
+	if forward != nil && root.Remove(partial) != nil {
 		return nil, ErrLauncherMediaUnavailable
 	}
 	if err = recheck(); err != nil {
 		return nil, err
 	}
 	entry.expires = time.Now().Add(launcherMediaTTL).Unix()
-	entry.name = fmt.Sprintf("awm-%s-%d-%d-%d.%s", key, entry.user, entry.device, entry.expires, entry.ext)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.root == nil || root.Rename(partial, entry.name) != nil {
+	if m.root == nil {
 		return nil, ErrLauncherMediaUnavailable
+	}
+	if forward == nil {
+		entry.name = fmt.Sprintf("awm-%s-%d-%d-%d.%s", key, entry.user, entry.device, entry.expires, entry.ext)
+		if root.Rename(partial, entry.name) != nil {
+			return nil, ErrLauncherMediaUnavailable
+		}
 	}
 	m.entries[key] = entry
 	return &LauncherMediaReceipt{URL: launcherMediaURL + token, SHA256: hex.EncodeToString(digest.Sum(nil)), ExpiresAt: entry.expires}, nil

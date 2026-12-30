@@ -54,6 +54,9 @@ type RHVideoRuntime struct {
 func NewRHVideoRuntime(s *OpenAIGatewayService, store RHVideoStore, keys *APIKeyService) *RHVideoRuntime {
 	r := &RHVideoRuntime{gateway: s, store: store, keys: keys}
 	s.RHVideo = r
+	if keys != nil {
+		keys.SetLauncherMediaUploader(r)
+	}
 	return r
 }
 
@@ -142,6 +145,12 @@ func (r *RHVideoRuntime) Create(ctx context.Context, k *APIKey, a *Account, mode
 	in, err := ParseRHVideo(body, rhVideoModels[model])
 	if err != nil {
 		return nil, &GrokMediaInputValidationError{Reason: err.Error()}
+	}
+	// Verify and bind the caller's original bytes above. Only the parsed
+	// upstream payload may contain official download URLs, never the replay
+	// hash, quote, log, task record, or response sent back to the launcher.
+	if p := k.launcherVideo; p != nil && !p.media.resolve(in, k.UserID, p.device, true) {
+		return nil, ErrRHVideoUnsupported
 	}
 	// Re-read credentials from the selected account; scheduling projections may omit them.
 	account, err := r.gateway.accountRepo.GetByID(ctx, a.ID)

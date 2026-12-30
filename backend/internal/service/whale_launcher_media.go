@@ -18,6 +18,7 @@ const launcherMediaURL = "https://sub.aigcwhale.top" + launcherMediaPath + "?tok
 
 var (
 	ErrLauncherMediaInput       = errors.New("invalid launcher media")
+	ErrLauncherMediaMode        = errors.New("launcher upload mode changed")
 	ErrLauncherMediaLimited     = errors.New("launcher media capacity exceeded")
 	ErrLauncherMediaUnavailable = errors.New("launcher media unavailable")
 )
@@ -65,10 +66,22 @@ func (s *APIKeyService) launcherUploadDevice(ctx context.Context, session string
 
 // Never send the prompt or a local filename. Authorize before consuming any
 // bytes, then check again before publishing in case pairing was revoked.
-func (s *APIKeyService) UploadLauncherVideoMedia(ctx context.Context, session, kind, contentType string, size int64, body io.Reader) (*LauncherMediaReceipt, error) {
+func (s *APIKeyService) UploadLauncherVideoMedia(ctx context.Context, session, mode, kind, contentType string, size int64, body io.Reader) (*LauncherMediaReceipt, error) {
 	g, err := s.launcherUploadDevice(ctx, session)
 	if err != nil {
 		return nil, err
+	}
+	// Legacy clients never consented to sending material to a third party
+	// during estimation. Never reinterpret a missing or stale mode header.
+	provider := s.launcherUploadMode()
+	if provider == "" {
+		return nil, ErrLauncherMediaUnavailable
+	}
+	if mode != "" && mode != launcherUploadRH {
+		return nil, ErrLauncherMediaInput
+	}
+	if (provider == launcherUploadLocal && mode != "") || (provider == launcherUploadRH && mode != provider) {
+		return nil, ErrLauncherMediaMode
 	}
 	if body == nil || size <= 0 {
 		return nil, ErrLauncherMediaInput
@@ -78,8 +91,9 @@ func (s *APIKeyService) UploadLauncherVideoMedia(ctx context.Context, session, k
 			continue
 		}
 		entry := launcherMediaEntry{ext: ext, user: g.UserID, device: g.KeyID, size: size}
-		return s.launcherMedia.put(entry, body, func() error {
-			if ctx.Err() != nil {
+		group := s.cfg.LauncherVideo.GroupID
+		recheck := func() error {
+			if ctx.Err() != nil || provider != s.launcherUploadMode() || group != s.cfg.LauncherVideo.GroupID {
 				return ErrLauncherMediaUnavailable
 			}
 			current, err := s.launcherUploadDevice(ctx, session)
@@ -90,7 +104,13 @@ func (s *APIKeyService) UploadLauncherVideoMedia(ctx context.Context, session, k
 				return ErrLauncherDenied
 			}
 			return nil
-		})
+		}
+		if provider == launcherUploadRH {
+			return s.launcherMedia.putWithProvider(entry, body, recheck, func(file io.Reader) (string, error) {
+				return s.launcherUploader.UploadLauncherMedia(ctx, group, file, size, contentType)
+			})
+		}
+		return s.launcherMedia.put(entry, body, recheck)
 	}
 	return nil, ErrLauncherMediaInput
 }
@@ -99,8 +119,8 @@ func validMediaToken(token string) bool {
 	return validLauncherSecret(token) && strings.ToLower(token) == token
 }
 
-// Already-submitted jobs must remain able to fetch during the TTL even when
-// the user closes Codex. This is the only read capability exposed to a model.
+// Only legacy locally hosted files are readable. Official-mode receipts are
+// opaque references and must never redirect a browser to the provider.
 func (s *APIKeyService) OpenLauncherVideoMedia(token string) (*os.File, string) {
 	m := s.launcherMedia
 	if m == nil || !validMediaToken(token) {
@@ -109,7 +129,7 @@ func (s *APIKeyService) OpenLauncherVideoMedia(token string) (*os.File, string) 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry, ok := m.entries[launcherDigest(token)]
-	if !ok || m.root == nil || entry.name == "" || entry.expires <= time.Now().Unix() {
+	if !ok || m.root == nil || entry.remoteURL != "" || entry.name == "" || entry.expires <= time.Now().Unix() {
 		return nil, ""
 	}
 	st, err := m.root.Lstat(entry.name)
@@ -144,7 +164,7 @@ func (s *APIKeyService) DeleteLauncherVideoMedia(ctx context.Context, session, t
 	if !ok {
 		return nil
 	}
-	if m.root == nil || entry.name == "" || entry.user != g.UserID || entry.device != g.KeyID {
+	if m.root == nil || entry.pending() || entry.user != g.UserID || entry.device != g.KeyID {
 		return ErrLauncherGroup
 	}
 	m.removeLocked(key, entry)
@@ -154,8 +174,19 @@ func (s *APIKeyService) DeleteLauncherVideoMedia(ctx context.Context, session, t
 // The hosting service is not a general-purpose storage API. Validate material
 // ownership, expiry and use (including frames) at quote and at commitment.
 func (m *launcherMediaStore) allowed(in *RHVideoInput, user, device int64) bool {
+	return m.resolve(in, user, device, false)
+}
+
+// Substitution happens only on a private, freshly parsed payload after quote
+// verification. Quote calculation and idempotency use the original receipt.
+func (m *launcherMediaStore) resolve(in *RHVideoInput, user, device int64, substitute bool) bool {
+	if m != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+	}
+	now := time.Now().Unix()
 	valid := func(kind string, urls ...string) bool {
-		for _, raw := range urls {
+		for i, raw := range urls {
 			if raw == "" {
 				continue
 			}
@@ -170,16 +201,23 @@ func (m *launcherMediaStore) allowed(in *RHVideoInput, user, device int64) bool 
 			if m == nil || !ok || !validMediaToken(token) {
 				return false
 			}
-			m.mu.Lock()
 			entry, ok := m.entries[launcherDigest(token)]
-			active := m.root != nil
-			m.mu.Unlock()
-			if !active || !ok || entry.user != user || entry.device != device || entry.expires <= time.Now().Unix() || launcherMediaTypes[entry.ext].kind != kind {
+			if m.root == nil || !ok || entry.pending() || entry.user != user || entry.device != device || entry.expires <= now || launcherMediaTypes[entry.ext].kind != kind {
 				return false
+			}
+			if substitute && entry.remoteURL != "" {
+				urls[i] = entry.remoteURL
 			}
 		}
 		return true
 	}
-	p := in.payload
-	return valid("image", p.FirstFrame, p.LastFrame) && valid("image", p.ImageURLs...) && valid("video", p.VideoURLs...) && valid("audio", p.AudioURLs...)
+	p := &in.payload
+	frames := []string{p.FirstFrame, p.LastFrame}
+	if !valid("image", frames...) || !valid("image", p.ImageURLs...) || !valid("video", p.VideoURLs...) || !valid("audio", p.AudioURLs...) {
+		return false
+	}
+	if substitute {
+		p.FirstFrame, p.LastFrame = frames[0], frames[1]
+	}
+	return true
 }
