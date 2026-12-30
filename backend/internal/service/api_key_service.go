@@ -299,6 +299,7 @@ type RateLimitCacheInvalidator interface {
 }
 
 type APIKeyService struct {
+	launcherMedia             *launcherMediaStore
 	apiKeyRepo                APIKeyRepository
 	userRepo                  UserRepository
 	groupRepo                 GroupRepository
@@ -372,6 +373,9 @@ func NewAPIKeyService(
 	}
 	svc.authLookupSlots = make(chan struct{}, lookupConcurrency)
 	svc.invalidAuthAbuse = newInvalidAuthAbuseLimiter(cfg)
+	if cfg != nil && cfg.LauncherVideo.UploadEnabled {
+		svc.launcherMedia = newLauncherMediaStore(cfg.LauncherVideo.UploadDir)
+	}
 	return svc
 }
 

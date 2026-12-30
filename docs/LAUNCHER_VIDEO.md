@@ -1,6 +1,6 @@
 # AI Whale 启动器视频接入
 
-配套 Windows v0.7.0-beta.1。只支持文生视频。视频的分组和设备名单均默认关闭。v0.6.0 无需升级后端即可继续使用现有功能。
+Windows v0.7.0 支持文生视频，v0.8.0 增加首尾帧和参考链接，v0.9.0 增加用户确认后的本地素材临时上传。视频分组、设备名单和本地上传均默认关闭。
 
 ## 设备范围与开关
 
@@ -24,7 +24,7 @@
 | `GET /api/v3/contents/generations/tasks/rhv_<uuid>` | 按任务编号查询。 |
 | `GET /api/v3/contents/generations/tasks/rhv_request_<请求编号>` | 仅供启动器按原请求号查单，适用于未收到首次回执的情况。 |
 
-报价请求为 `application/json`，限 4,096 字节。请求编号为随机 32 位小写十六进制值，放在唯一的 `Idempotency-Key` 请求头。估价时不发提示词。
+报价请求为 `application/json`，限 32,768 字节。请求编号为随机 32 位小写十六进制值，放在唯一的 `Idempotency-Key` 请求头。估价时不发提示词。带参考素材的报价用 `quote` 替代提示词，保留原有参考素材及其顺序。
 
 ~~~json
 {"model":"rh-seedance-2.0-mini","duration":4,"resolution":"480p","ratio":"16:9","generate_audio":false,"request_sha256":""}
@@ -32,13 +32,55 @@
 
 正式创建前先序列化完整正文。对将发送的 UTF-8 字节计算 SHA-256，将 64 位小写十六进制摘要写入报价的 `request_sha256`。不要在取得报价后重新序列化。确认窗口展示同一条正文的参数、原始提示词、设备、预估和余额。授权最长 5 分钟且不超过设备授权有效期。服务器会再次核对用途、设备、授权版本、用户、密钥、分组、倍率、金额、请求编号、正文摘要及展示参数。仅凭一份报价不能证明设备持有人已经点击确认，交互确认由本机启动器执行。
 
-示例任务正文限 32,768 字节。只收一条纯文本内容，最多 2,000 字符。未知字段、重复字段、参考图片、视频、回调地址和自定义路径均不在本版范围。
+任务正文限 32,768 字节。须含一条不超过 2,000 字符的提示词。首帧和尾帧分别使用 `first_frame` 与 `last_frame` 角色，尾帧依赖首帧。全能参考分别使用 `reference_image`、`reference_video` 与 `reference_audio`，不能与首尾帧混用。素材按类型放入 `image_url`、`video_url`、`audio_url` 的 `url` 字段。未知字段、重复字段、回调地址和本地路径会被拒绝。
 
 ~~~json
 {"model":"rh-seedance-2.0-mini","duration":4,"resolution":"480p","ratio":"16:9","generate_audio":false,"content":[{"type":"text","text":"日出时，平静海面泛起微光。"}]}
 ~~~
 
 现有七种模型为 `rh-seedance-2.0-mini`、`rh-seedance-2.0-fast`、`rh-seedance-2.0`、`rh-seedance-2.5-flash`、`rh-seedance-2.5`、`rh-seedance-2.6-flash` 和 `rh-seedance-2.6`。可选 4–15 秒，480p 或 720p，2.6 标准版仅限 720p。最终选择受实际分组许可约束。
+
+## 启动器 v0.9.0 本地视频参考素材
+
+### 服务范围
+
+仅适用于 AI Whale 的视频设备授权。启用后，已绑定、可提交且在上传名单内的设备在状态响应中获得 `video.upload_mode=local-v1`。原有 `reference_mode=url-v1`、文生视频、纯链接参考和查单保持兼容。未配置或目录不可用时不提供本地上传能力。
+
+本地上传试用单独配置 `LAUNCHER_VIDEO_UPLOAD_DEVICE_IDS`。例如，当前设备的 `device_id` 为 39 时只填 `39`，两台可填 `39,40`。必须是互不重复的正整数。名单为空、出现重复编号或任一项格式错误，整份名单关闭。仅环境变量精确值 `all` 可将上传范围扩展到所有原本具备视频提交权限的设备。配置文件的 `launcher_video.upload_device_ids` 仅接收带引号的数字列表字符串。保留原 `LAUNCHER_VIDEO_DEVICE_IDS` 不变，其全量值 `all-paired` 不适用于上传名单。
+
+接收文件前、文件写入后发布链接前、使用本站素材报价和提交前均会核对上传范围。暂停试用可清空上传名单并重载服务，保留原目录和上传开关，使在途任务仍能取回已发放的素材，原设备也可回收未提交的素材。
+
+服务端只收文件内容，无需文件名、提示词或本地路径。上传不计费。申请报价和实际提交仍分别验证每个本站素材的归属、类型和有效期，原有按单授权及计费确认流程继续生效。
+
+| 请求 | 约定 |
+|---|---|
+| `POST /api/v1/launcher/video-upload?kind=image` | 设备 Bearer 凭据，原始 JPEG、PNG 或静态 WebP，最多 10 MiB |
+| 同一路径，`kind=video` | MP4，有视频轨，最多 50 MiB |
+| 同一路径，`kind=audio` | PCM 或浮点 WAV、MP3，最多 10 MiB |
+| `GET` 或 `HEAD /api/v1/launcher/video-material?token=…` | 持链接读取，支持 Range。无效或过期返回 404 |
+| `DELETE` 同一素材地址 | 同账号同设备 Bearer 凭据，可在取消或上传中断后回收 |
+
+上传须提供准确的 Content-Length 与单一 Content-Type，依次支持 `image/jpeg`、`image/png`、`image/webp`、`video/mp4`、`audio/wav` 和 `audio/mpeg`，不支持 multipart、分块或内容压缩。服务端检查容器结构，不保证上游接受每种编码。
+
+成功响应的 data 包含 `url`、`sha256` 和 `expires_at`（Unix 秒）。链接为固定 HTTPS 域名 `sub.aigcwhale.top` 下 256 位随机令牌，有效期 30 分钟。链接持有人可在有效期内读取，不能写日志或发到聊天里。已受理或结果不确定时保留链接供上游读取，服务端每分钟清理过期文件，重启时恢复未过期文件并清理未完成写入。
+
+### 上线前检查
+
+1. 保持现有分组和设备授权。开启前核对唯一实例、专用目录与可用空间，无需数据库迁移。单实例最多占用 2 GiB、2048 个文件，单账号最多 512 MiB、128 个文件，单设备最多 256 MiB、64 个文件。并发写入最多 16 个，账号及设备每分钟分别限 120、60 次，另有入口 IP 限流。
+2. 设置 `LAUNCHER_VIDEO_UPLOAD_DIR` 为受限的独立持久化目录，Linux 权限 0700，排除静态分发及备份。只有一个实例可以写入该目录。设置 `LAUNCHER_VIDEO_UPLOAD_ENABLED=true`。不要使用图片生成站的存储桶。
+3. HTTPS 代理须透传请求类型、Content-Length、Range、授权和查询参数。上传体限制至少为 50 MiB，素材响应禁止缓存，禁止记录请求体、响应体及带查询参数的完整请求行。访问日志如需路径，只记录不含参数的路径。另核对代理错误日志、监控和追踪系统的脱敏。
+4. 受控设备先检验上传、限时读取、取消及报价。回滚前暂停新请求并等待在途订单取完素材，确认目录清理完成后关闭上传。进程停机期间不会执行定时清理，恢复后需保留原目录配置供清理。
+
+### 本地验证
+
+在 backend 目录使用 Go 1.27.5。仅调用进程内 httptest，模拟分组和设备，无需服务器、数据库或付费账号。
+
+```powershell
+$env:AIWHALE_VIDEO_SAMPLE_DIR = (Resolve-Path '../../artifacts/omni-paid-20261230').Path
+go test -mod=readonly -tags unit -count=1 -run 'TestLauncherMedia|TestLauncherVideo' ./internal/config ./internal/service ./internal/handler ./internal/server/routes
+```
+
+设置样例目录时会读取 dog.jpg、flower.mp4 和 bark2.wav，核对上传回执、原样读回、HEAD、Range、三种素材组合询价、提交凭据及回收。省略此变量时自动跳过样例测试，仍执行独立构造的格式、授权、限额、重启和过期测试。
 
 ## 结算与恢复
 

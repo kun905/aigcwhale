@@ -338,14 +338,22 @@ func loadLauncherImageScope() (map[int64]struct{}, bool) {
 }
 
 type LauncherVideoConfig struct {
-	AllDevices bool               `mapstructure:"-" json:"-"`
-	DeviceIDs  map[int64]struct{} `mapstructure:"-" json:"-"`
-	GroupID    int64              `mapstructure:"group_id"`
+	AllDevices       bool               `mapstructure:"-" json:"-"`
+	DeviceIDs        map[int64]struct{} `mapstructure:"-" json:"-"`
+	GroupID          int64              `mapstructure:"group_id"`
+	UploadEnabled    bool               `mapstructure:"upload_enabled"`
+	UploadDir        string             `mapstructure:"upload_dir"`
+	UploadDeviceIDs  map[int64]struct{} `mapstructure:"-" json:"-"`
+	UploadAllDevices bool               `mapstructure:"-" json:"-"`
 }
 
 func loadLauncherDeviceScope(key, env string) (map[int64]struct{}, bool) {
+	return loadLauncherDeviceScopeWithAll(key, env, "all-paired")
+}
+
+func loadLauncherDeviceScopeWithAll(key, env, allValue string) (map[int64]struct{}, bool) {
 	raw, configured := os.LookupEnv(env)
-	if configured && raw == "all-paired" {
+	if configured && raw == allValue {
 		return nil, true
 	}
 	if !configured {
@@ -2039,6 +2047,7 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 	}
 	cfg.LauncherImage.DeviceIDs, cfg.LauncherImage.AllDevices = loadLauncherImageScope()
 	cfg.LauncherVideo.DeviceIDs, cfg.LauncherVideo.AllDevices = loadLauncherDeviceScope("launcher_video.device_ids", "LAUNCHER_VIDEO_DEVICE_IDS")
+	cfg.LauncherVideo.UploadDeviceIDs, cfg.LauncherVideo.UploadAllDevices = loadLauncherDeviceScopeWithAll("launcher_video.upload_device_ids", "LAUNCHER_VIDEO_UPLOAD_DEVICE_IDS", "all")
 	if trustedProxiesEnvConfigured {
 		cfg.Server.TrustedProxies = normalizeStringSlice(strings.Split(trustedProxiesEnv, ","))
 	}
@@ -2479,6 +2488,8 @@ func setDefaults() {
 	// Image storage (async image task result offload to S3-compatible object storage)
 	viper.SetDefault("image_storage.enabled", false)
 	viper.SetDefault("launcher_video.group_id", 0)
+	viper.SetDefault("launcher_video.upload_enabled", false)
+	viper.SetDefault("launcher_video.upload_dir", "")
 	viper.SetDefault("launcher_image.group_id", 0)
 	viper.SetDefault("launcher_image.models", "")
 	viper.SetDefault("image_storage.region", "auto")

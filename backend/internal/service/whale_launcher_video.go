@@ -48,6 +48,7 @@ type LauncherVideoStatus struct {
 	Models        []string `json:"models,omitempty"`
 	Mode          string   `json:"mode"`
 	ReferenceMode string   `json:"reference_mode,omitempty"`
+	UploadMode    string   `json:"upload_mode,omitempty"`
 }
 type LauncherVideoQuote struct {
 	DeviceID    int64   `json:"device_id"`
@@ -144,6 +145,9 @@ func (s *APIKeyService) launcherVideoStatus(ctx context.Context, g LauncherGrant
 		group = k.Group
 		result.CanPoll = true
 		result.CanSubmit = visible && b.Enabled && u.Balance > 0 && k.Quota == 0 && !k.HasRateLimits()
+		if result.CanSubmit && s.mediaForDevice(g.KeyID) != nil {
+			result.UploadMode = "local-v1"
+		}
 	} else {
 		group, err = s.groupRepo.GetByIDLite(ctx, s.cfg.LauncherVideo.GroupID)
 		if err != nil || !s.videoGroupAllowed(ctx, u, group) {
@@ -384,6 +388,7 @@ func videoQuoteBinding(input *RHVideoInput, model, digest string) string {
 }
 
 type launcherVideoPermit struct {
+	media         *launcherMediaStore
 	device, epoch int64
 	signature     string
 	readOnly      bool
@@ -421,7 +426,7 @@ func (s *APIKeyService) LauncherVideoEstimate(ctx context.Context, session, idem
 		return nil, ErrLauncherGroup
 	}
 	in, model, commitment, err := parseVideoEstimate(body)
-	if err != nil || !videoRequestID.MatchString(idem) {
+	if err != nil || !videoRequestID.MatchString(idem) || !s.mediaForDevice(g.KeyID).allowed(in, g.UserID, g.KeyID) {
 		return nil, ErrLauncherVideoInput
 	}
 	if !slices.Contains(k.Group.ModelAllowlist.Models, model) {
@@ -489,7 +494,7 @@ func (s *APIKeyService) launcherVideoCredential(ctx context.Context, token, meth
 	if err != nil || read && id != videoSubject(device, b.Epoch, k, 0, "", "") {
 		return nil, ErrAPIKeyNotFound
 	}
-	k.launcherVideo = &launcherVideoPermit{device: device, epoch: b.Epoch, signature: id, readOnly: read}
+	k.launcherVideo = &launcherVideoPermit{device: device, epoch: b.Epoch, signature: id, readOnly: read, media: s.mediaForDevice(device)}
 	return k, nil
 }
 
@@ -505,7 +510,7 @@ func (k *APIKey) CheckVideoQuote(idem string, body []byte) bool {
 		return false
 	}
 	in, model, err := parseLauncherVideo(body)
-	if err != nil || !slices.Contains(k.Group.ModelAllowlist.Models, model) {
+	if err != nil || !slices.Contains(k.Group.ModelAllowlist.Models, model) || !p.media.allowed(in, k.UserID, p.device) {
 		return false
 	}
 	return p.signature == videoSubject(p.device, p.epoch, k, rhVideoHold(in, k.Group.RateMultiplier), idem, videoQuoteBinding(in, model, rhHash(body)))

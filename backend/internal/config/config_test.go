@@ -134,6 +134,10 @@ func TestLauncherVideoConfigFromEnv(t *testing.T) {
 	require.False(t, cfg.LauncherVideo.AllDevices)
 	require.Empty(t, cfg.LauncherVideo.DeviceIDs)
 	require.Zero(t, cfg.LauncherVideo.GroupID)
+	require.False(t, cfg.LauncherVideo.UploadEnabled)
+	require.Empty(t, cfg.LauncherVideo.UploadDir)
+	t.Setenv("LAUNCHER_VIDEO_UPLOAD_ENABLED", "true")
+	t.Setenv("LAUNCHER_VIDEO_UPLOAD_DIR", "/private/launcher-media")
 	t.Setenv("LAUNCHER_VIDEO_GROUP_ID", "33")
 	for _, test := range []struct {
 		scope string
@@ -147,8 +151,36 @@ func TestLauncherVideoConfigFromEnv(t *testing.T) {
 		cfg, err = Load()
 		require.NoError(t, err)
 		require.EqualValues(t, 33, cfg.LauncherVideo.GroupID)
+		require.True(t, cfg.LauncherVideo.UploadEnabled)
+		require.Equal(t, "/private/launcher-media", cfg.LauncherVideo.UploadDir)
 		require.Len(t, cfg.LauncherVideo.DeviceIDs, test.size)
 		require.Equal(t, test.all, cfg.LauncherVideo.AllDevices)
+	}
+}
+
+func TestLauncherVideoUploadScope(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("LAUNCHER_VIDEO_DEVICE_IDS", "all-paired")
+	t.Setenv("LAUNCHER_VIDEO_UPLOAD_ENABLED", "true")
+	for _, test := range []struct {
+		scope string
+		size  int
+		all   bool
+	}{
+		{"", 0, false}, {"39", 1, false}, {"39, 40", 2, false}, {"all", 0, true},
+		{"all-paired", 0, false}, {"all ", 0, false}, {"39,all", 0, false},
+		{"0", 0, false}, {"-1", 0, false}, {"039", 0, false}, {"39,39", 0, false},
+		{"39,", 0, false}, {"39,x", 0, false}, {"9223372036854775808", 0, false},
+	} {
+		t.Setenv("LAUNCHER_VIDEO_UPLOAD_DEVICE_IDS", test.scope)
+		cfg, err := Load()
+		require.NoError(t, err)
+		require.True(t, cfg.LauncherVideo.AllDevices)
+		require.Equal(t, test.all, cfg.LauncherVideo.UploadAllDevices)
+		require.Len(t, cfg.LauncherVideo.UploadDeviceIDs, test.size)
+		if test.size > 0 {
+			require.Contains(t, cfg.LauncherVideo.UploadDeviceIDs, int64(39))
+		}
 	}
 }
 

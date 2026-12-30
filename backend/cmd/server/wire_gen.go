@@ -504,6 +504,7 @@ func provideCleanup(
 			}},
 			{"AuthCacheInvalidationSubscriber", func() error {
 				if apiKeyService != nil {
+					apiKeyService.StopLauncherMedia()
 					apiKeyService.StopAuthCacheInvalidationSubscriber()
 				}
 				return nil

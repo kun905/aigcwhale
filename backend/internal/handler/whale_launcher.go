@@ -35,6 +35,12 @@ func launcherReply(c *gin.Context, data any, err error) {
 		response.Forbidden(c, "该分组当前不可用，请刷新后重试。")
 	case errors.Is(err, service.ErrLauncherVideoInput):
 		response.BadRequest(c, "请检查视频模型、提示词、时长、画面比例和分辨率。")
+	case errors.Is(err, service.ErrLauncherMediaInput):
+		response.BadRequest(c, "请检查素材格式、文件大小和完整性。")
+	case errors.Is(err, service.ErrLauncherMediaLimited):
+		response.Error(c, http.StatusTooManyRequests, "参考素材上传达到限制，请稍后再试。")
+	case errors.Is(err, service.ErrLauncherMediaUnavailable):
+		response.Error(c, http.StatusServiceUnavailable, "暂时无法上传本地参考素材，请稍后再试。")
 	case errors.Is(err, service.ErrLauncherImageUnavailable):
 		response.Error(c, http.StatusServiceUnavailable, "生图服务暂不可用，对话功能不受影响。")
 	case errors.Is(err, service.ErrAPIKeyCreateLimited), errors.Is(err, service.ErrAPIKeyCountExceeded):
@@ -215,7 +221,7 @@ func (h *APIKeyHandler) LauncherVideoQuote(c *gin.Context) {
 		launcherReply(c, nil, service.ErrLauncherVideoInput)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 4096))
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 32768))
 	if err != nil {
 		launcherReply(c, nil, service.ErrLauncherVideoInput)
 		return
